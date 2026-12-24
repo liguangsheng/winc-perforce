@@ -3,16 +3,18 @@
 import { DEFAULT } from './changes.mjs';
 import { t } from './i18n.mjs';
 import { baseName, dirName } from './place.mjs';
-import { View, bold, clip, column, dim, letter, muted, notice, row, text } from './view.mjs';
+import { View, chevron, clip, column, dim, letter, muted, notice, row, text } from './view.mjs';
 
 /** 每个变更列表起初显示的文件数，以及每次增加的数量。 */
 const FILES = 100;
 /** 整页至多显示的文件数，每个占两个节点，一页的上限为 4096 个。 */
 const MAX_FILES = 1500;
-/** 默认宽度的侧栏中一行大约容纳的宽度，汉字占两个。更长的内容截短，每个文件因此只占一行。 */
-const LINE = 36;
-/** 每一级缩进的宽度。变更列表之下是文件和搁置的文件，后者之下是它的文件。 */
-const INDENT = 2;
+/** 默认宽度的侧栏中一行大约容纳的宽度，以字号为单位。更长的内容截短，每个文件因此只占一行。 */
+const LINE = 18.5;
+/** 标题行的箭头和它与文字的间距所占的宽度。 */
+const ARROW = 1.4;
+/** 每一级缩进的空格数，与文件树的缩进大致同宽。变更列表之下是文件和搁置的文件，后者之下是它的文件。 */
+const INDENT = 5;
 const MAX_DESCRIPTION = 2000;
 
 export class ChangesPage extends View {
@@ -41,7 +43,7 @@ export class ChangesPage extends View {
     const { session, changes } = this.app;
     if (!session.ready) return this.#connection();
     const header = row(
-      this.line('client', [clipWidth(session.info.clientName, LINE - 12), dim('  ▾')], () => this.app.switchClient()),
+      this.line('client', [clipWidth(session.info.clientName, LINE - 6.5), dim('  ▾')], () => this.app.switchClient()),
       this.icon('refresh', 'winc:refresh', t('refresh'), () => this.app.refresh()),
       this.icon('find', 'winc:search', t('find.action'), () => this.#find()),
     );
@@ -123,8 +125,8 @@ export class ChangesPage extends View {
       this.invalidate();
     };
     const about = [user, pending && t('change.shelved')].filter(Boolean).join(' · ');
-    const nodes = [this.line('found', [`▾ `, bold(`#${id}`), dim(`  ${about}`)], close), muted(clip(description, MAX_DESCRIPTION))];
-    return [...nodes, ...this.#described(1, 'found', files)];
+    const title = this.line('found', [`#${id}`, dim(`  ${about}`)], close, { arrow: chevron(true, 0) });
+    return [title, muted(clip(description, MAX_DESCRIPTION)), ...this.#described(1, 'found', files)];
   }
 
   #described(level, key, files) {
@@ -140,9 +142,9 @@ export class ChangesPage extends View {
       return open ? undefined : expand?.();
     };
     const total = count === undefined ? '' : `  ${count}`;
-    const label = clipWidth(about, LINE - level * INDENT - width(title) - total.length - 4);
-    const spans = [`${indent(level)}${open ? '▾' : '▸'} `, bold(title), about && dim(`  ${label}`), dim(total)];
-    return this.line(`toggle:${key}`, spans.filter(Boolean), flip);
+    const label = clipWidth(about, LINE - ARROW - width(`${indent(level)}${title}  ${total}`));
+    const spans = [title, about && dim(`  ${label}`), dim(total)];
+    return this.line(`toggle:${key}`, spans.filter(Boolean), flip, { arrow: chevron(open, level) });
   }
 
   #files(level, key, files, nameOf, open) {
@@ -157,9 +159,10 @@ export class ChangesPage extends View {
       };
       const path = nameOf(file);
       const name = baseName(path);
+      const mark = letter(file.action);
       // 目录只留下最后几级，它们最能区分同名的文件。
-      const folder = clipStart(dirName(path), LINE - level * INDENT - width(name) - 4);
-      const spans = [indent(level), letter(file.action), name, ...(folder ? [dim(`  ${folder}`)] : [])];
+      const folder = clipStart(dirName(path), LINE - width(`${indent(level)}${mark.text}${name}  `));
+      const spans = [indent(level), mark, name, ...(folder ? [dim(`  ${folder}`)] : [])];
       return this.line(id, spans, view, { selected: this.#current === id });
     });
     const rest = files.length - shown;
@@ -200,15 +203,21 @@ const firstLine = (description) => description.split(/\r?\n/, 1)[0];
 
 const indent = (level) => ' '.repeat(level * INDENT);
 
-/** 文字的宽度，汉字等全角字符占两个。 */
-const widthOf = (char) => (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60]/.test(char) ? 2 : 1);
+/** 各类字符的宽度，以字号为单位。界面字体不等宽，插件也无法量取，只能分档估计，取值偏大以免折行。 */
+const WIDTHS = [
+  [/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60]/, 1],
+  [/\s/, 0.3],
+  [/[fijlrtI.,:;'|!()[\]/\\·-]/, 0.37],
+  [/[mwMW@%…]/, 0.92],
+];
+const widthOf = (char) => WIDTHS.find(([kind]) => kind.test(char))?.[1] ?? 0.62;
 const width = (content) => [...content].reduce((total, char) => total + widthOf(char), 0);
 
 /** 截短到宽度 `max`，末尾写作省略号。 */
 function clipWidth(content, max) {
   if (width(content) <= max) return content;
   let kept = '';
-  let used = 1;
+  let used = widthOf('…');
   for (const char of content) {
     used += widthOf(char);
     if (used > max) break;
@@ -225,7 +234,7 @@ function clipStart(folder, max) {
   let kept = '';
   while (parts.length) {
     const next = kept ? `${parts.at(-1)}${separator}${kept}` : parts.at(-1);
-    if (width(next) + 2 > max) break;
+    if (width(`…${separator}${next}`) > max) break;
     kept = next;
     parts.pop();
   }

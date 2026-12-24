@@ -86,7 +86,7 @@ for (const mode of MODES) {
 
       // 搁置的文件在变更列表之下缩进。
       await page.click('搁置的文件');
-      await page.shows('  ▾ 搁置的文件  2\n    M b.txt');
+      await page.shows(`搁置的文件  2\n${' '.repeat(10)}M b.txt`);
       const shelved = await page.diff('shelf.txt', 1);
       assert.deepEqual([shelved.left.title, shelved.right.title], ['#1 shelf.txt', `@=${change} shelf.txt`]);
       assert.deepEqual([shelved.left.text, shelved.right.text], ['one\ntwo\n', 'one\nshelved\n']);

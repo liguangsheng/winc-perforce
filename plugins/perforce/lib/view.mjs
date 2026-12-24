@@ -53,10 +53,12 @@ export class View {
     return this.button(id, text, run, { icon, compact: true, tooltip: text });
   }
 
-  /** 可以点击的一行。等宽的文字较小，行高也较小。 */
-  line(id, spans, run, props = {}) {
+  /** 可以点击的一行，`arrow` 是行首的箭头。 */
+  line(id, spans, run, { arrow, ...props } = {}) {
     this.#actions.set(id, run);
-    return { type: 'box', id, click: true, children: [{ type: 'text', mono: true, spans }], ...props };
+    const label = text(...spans);
+    const content = arrow ? { direction: 'row', gap: 4, children: [arrow, label] } : { children: [label] };
+    return { type: 'box', id, click: true, ...content, ...props };
   }
 }
 
@@ -65,8 +67,16 @@ export const column = (...children) => ({ type: 'box', gap: 0, children });
 export const text = (...spans) => ({ type: 'text', spans });
 export const muted = (content) => ({ type: 'text', text: content, muted: true });
 export const dim = (content) => ({ text: content, dim: true });
-export const bold = (content) => ({ text: content, bold: true });
 export const notice = (tone, content) => ({ type: 'text', text: content, tone });
+
+/** 展开或收起的箭头，大小和粗细与 Winc 的文件树相同，左侧留出 `level` 级缩进。 */
+export function chevron(open, level) {
+  const left = level * 16;
+  const path = open ? 'M4 8.5l3 3 3-3' : 'M5.5 7l3 3-3 3';
+  const stroke = 'stroke="currentColor" stroke-opacity=".5" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"';
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-left} 0 ${left + 14} 20" fill="none" ${stroke}><path d="${path}"/></svg>`;
+  return { type: 'svg', source, width: left + 14, height: 20 };
+}
 
 const LETTERS = {
   add: 'A', branch: 'A', import: 'A', edit: 'M', integrate: 'M', delete: 'D', purge: 'D', archive: 'D',
@@ -74,10 +84,10 @@ const LETTERS = {
 };
 const COLORS = { A: 'ansi:green', M: 'ansi:blue', D: 'ansi:red', R: 'ansi:cyan' };
 
-/** 改动种类的字母，与 Winc 的 Git 视图写法相同。 */
+/** 改动种类的字母，与 Winc 的 Git 视图写法相同。M 比其他字母宽大约一个空格，补齐后各行的名称对齐。 */
 export function letter(action) {
   const mark = LETTERS[action] ?? 'M';
-  return { text: `${mark} `, fg: COLORS[mark], bold: true };
+  return { text: mark === 'M' ? 'M ' : `${mark}  `, fg: COLORS[mark] };
 }
 
 /** 截短超过 `max` 个字符的文字，不拆开占两个字符的符号。 */

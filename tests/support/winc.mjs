@@ -91,7 +91,7 @@ export class Winc {
 
   /** 点击文字包含 `label` 的第 `index` 个按钮或行。 */
   async click(label, index = 0) {
-    const matches = (node) => (node.type === 'button' ? node.text === label : node.click && textOf(node.children[0]).includes(label));
+    const matches = (node) => (node.type === 'button' ? node.text === label : node.click && node.children.some((child) => textOf(child).includes(label)));
     const node = await this.until(() => this.nodes.filter(matches)[index], `control "${label}"`);
     this.send('winc/click', { page: 'changes', tab: 1, id: node.id });
   }
