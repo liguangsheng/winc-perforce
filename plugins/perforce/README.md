@@ -17,6 +17,7 @@ Winc's diff view shifts the two sides against each other where a change adds or 
 
 ## Requirements
 
+- Winc 0.3.1031-nightly.3 or later. Earlier versions do not support code plugins. For example, 0.3.1030 reports that "type" is "code", expected "declarative".
 - The Perforce command-line client `p4`. For a remote folder, install it on the remote host.
 - Node.js 20 or later on the computer that runs Winc.
 
