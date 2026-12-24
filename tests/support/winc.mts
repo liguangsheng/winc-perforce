@@ -206,6 +206,8 @@ export class Winc {
     for (const name of ['stdout', 'stderr'] as const) {
       child[name].setEncoding('utf8').on('data', (chunk: string) => (output[name] += chunk));
     }
+    // p4 可能没有读完标准输入就退出。
+    child.stdin.on('error', () => {});
     child.stdin.end(stdin);
     const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
     return { code, ...output, timedOut: false, stdoutTruncated: false };
