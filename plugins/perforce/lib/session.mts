@@ -2,7 +2,7 @@
 
 import { legacyEncoding } from './encoding.mts';
 import { type FailureKind, type Log, P4, P4Error } from './p4.mts';
-import type { Place } from './place.mts';
+import { type Place, unescapeSpec } from './place.mts';
 import type { Settings } from './protocol.mts';
 import type { Rpc } from './rpc.mts';
 
@@ -26,6 +26,13 @@ interface ClientStat {
   Root?: string;
   Host?: string;
   Access?: string;
+}
+
+/** `p4 where` 返回的一条映射，`unmap` 表示不在工作区的视图中。 */
+interface MappingStat {
+  depotFile: string;
+  path: string;
+  unmap?: string;
 }
 
 /**
@@ -54,6 +61,8 @@ export class Session {
   #log: Log;
   #onChange: () => void;
   #settings: Partial<Settings> = {};
+  /** 打开的目录在服务器和主机上的位置，都以分隔符结尾。不止一处时后面的优先。 */
+  #mappings: { depot: string; path: string }[] = [];
   /** 用户为打开的目录选择的工作区，为空时自动确定。 */
   #chosen = '';
 
@@ -65,6 +74,14 @@ export class Session {
 
   get ready(): boolean {
     return this.status === 'ready';
+  }
+
+  /** 返回服务器上的文件 `depot` 相对于打开的目录的路径，它不在目录中时返回原来的路径。 */
+  relative(depot: string): string {
+    const { place } = this;
+    const key = (path: string) => (place?.windows ? path.toLowerCase() : path);
+    const mapping = this.#mappings.findLast((each) => key(depot).startsWith(key(each.depot)));
+    return place && mapping ? place.relative(mapping.path + depot.slice(mapping.depot.length)) : depot;
   }
 
   /** 换到目录 `place`，断开之前的连接，需要时再连接。 */
@@ -90,6 +107,7 @@ export class Session {
     if (!place) return;
     this.p4?.close();
     this.info = {};
+    this.#mappings = [];
     const { port, user, client, charset, encoding } = this.#settings;
     const legacy = legacyEncoding(encoding);
     const p4 = new P4({ rpc: this.#rpc, log: this.#log, place, port, user, client, charset, legacy });
@@ -135,14 +153,15 @@ export class Session {
     }
     if (this.#chosen) {
       await this.#use(p4, this.#chosen);
+      await this.#locate(p4, place);
       return 'ready';
     }
-    if (await this.#containsPlace(p4, place)) return 'ready';
+    if (await this.#locate(p4, place)) return 'ready';
     if (this.#settings.client) return 'outside';
     const found = (await this.clients(p4, place)).at(0);
     if (!found?.here) return 'outside';
     await this.#use(p4, found.name);
-    return (await this.#containsPlace(p4, place)) ? 'ready' : 'outside';
+    return (await this.#locate(p4, place)) ? 'ready' : 'outside';
   }
 
   #use(p4: P4, client: string): Promise<void> {
@@ -155,11 +174,16 @@ export class Session {
     if (!p4.closed) this.info = stats[0] ?? {};
   }
 
-  /** 打开的目录是否在当前工作区的视图中。 */
-  async #containsPlace(p4: P4, place: Place): Promise<boolean> {
+  /** 读取打开的目录在服务器上的位置，返回它是否在当前工作区的视图中。 */
+  async #locate(p4: P4, place: Place): Promise<boolean> {
     if (!this.info.clientRoot) return false;
-    const { stats } = await p4.tagged<{ unmap?: string }>(['where'], { file: place.everything, allowErrors: true });
-    return stats.some((mapping) => mapping.unmap === undefined);
+    const { stats } = await p4.tagged<MappingStat>(['where'], { file: place.everything, allowErrors: true });
+    const mapped = stats.filter(({ unmap }) => unmap === undefined);
+    // 两侧都以 `...` 结尾，表示目录中的全部文件。
+    const folder = (path: string) => path.replace(/\.{3}$/, '');
+    const mappings = mapped.map(({ depotFile, path }) => ({ depot: folder(unescapeSpec(depotFile)), path: folder(path) }));
+    if (!p4.closed) this.#mappings = mappings;
+    return mapped.length > 0;
   }
 
   /** 返回当前用户的工作区，`here` 为真的排在最前，其中根目录越深越靠前，其余按最近使用的时间。 */

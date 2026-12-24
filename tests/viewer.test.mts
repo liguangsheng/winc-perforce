@@ -14,9 +14,9 @@ const FIND = '按编号查看变更列表';
 const options = { skip: !available && 'p4d is not available', timeout: 120_000 };
 
 const MODES = [
-  { name: 'local folder, non-Unicode server', remote: false, unicode: false },
-  { name: 'local folder, Unicode server', remote: false, unicode: true },
-  { name: 'SSH folder, Unicode server', remote: true, unicode: true },
+  { name: 'local folder, non-Unicode server', remote: false, unicode: false, tree: true },
+  { name: 'local folder, Unicode server, Winc without tree nodes', remote: false, unicode: true, tree: false },
+  { name: 'SSH folder, Unicode server', remote: true, unicode: true, tree: true },
 ];
 
 for (const mode of MODES) {
@@ -26,7 +26,7 @@ for (const mode of MODES) {
     let winc: Winc | undefined;
 
     const start = ({ folder = server.at('proj'), client }: { folder?: string; client?: string } = {}) => {
-      winc = new Winc({ folder, env: server.env(client), remote: mode.remote });
+      winc = new Winc({ folder, env: server.env(client), remote: mode.remote, tree: mode.tree });
       return winc;
     };
 
@@ -84,9 +84,10 @@ for (const mode of MODES) {
       // 工作区中打开的目录以外的文件同样列出。
       assert.match((await page.diff('b.txt')).right.text, /^b/);
 
-      // 搁置的文件在变更列表之下缩进。
+      // 搁置的文件在变更列表之下缩进，目录同样相对于打开的目录，在它以外的写出服务器上的路径。
       await page.click('搁置的文件');
-      await page.shows(`搁置的文件  2\n${' '.repeat(10)}M b.txt`);
+      await page.shows(`搁置的文件  2\n${' '.repeat(10)}M b.txt  `);
+      assert.match(page.text, /^ {10}M b\.txt {2}\S*\/elsewhere\n {10}M shelf\.txt$/m);
       const shelved = await page.diff('shelf.txt', 1);
       assert.deepEqual([shelved.left.title, shelved.right.title], ['#1 shelf.txt', `@=${change} shelf.txt`]);
       assert.deepEqual([shelved.left.text, shelved.right.text], ['one\ntwo\n', 'one\nshelved\n']);
@@ -96,6 +97,40 @@ for (const mode of MODES) {
       const live = await page.diff('说明.txt');
       assert.equal(live.left.text, lines('one', '二 ©'));
       assert.equal(page.native(live.right), server.at('proj/说明.txt'));
+    });
+
+    test('what the user collapsed stays collapsed', async () => {
+      const page = start();
+      await page.shows('新 #1.txt');
+      await page.click('默认');
+      await page.until(() => !page.text.includes('新 #1.txt'), 'collapsed');
+      const { updates } = page;
+      await page.click('刷新');
+      await page.until(() => page.updates > updates, 'refreshed');
+      assert.doesNotMatch(page.text, /新 #1\.txt/);
+      assert.match(page.text, /shelf\.txt/);
+      await page.click('默认');
+      await page.shows('新 #1.txt');
+    });
+
+    test('shelved files that cannot be read say why and can be retried', async () => {
+      const [change] = /\d+/.exec(server.p4(['change', '-i'], 'Change: new\nDescription: 即将删除\n')) ?? [''];
+      server.write('proj/dropped.txt', lines('x'));
+      server.open(['add', '-c', change], 'proj/dropped.txt');
+      server.p4(['shelve', '-c', change]);
+      server.open(['revert'], 'proj/dropped.txt');
+      const page = start();
+      await page.shows(`#${change}  即将删除  0`);
+      server.p4(['shelve', '-d', '-c', change]);
+      server.p4(['change', '-d', change]);
+      const reason = `${change} - no such changelist.`;
+      await page.click('搁置的文件');
+      await page.shows(reason);
+      await page.click('搁置的文件');
+      await page.until(() => !page.text.includes(reason), 'collapsed');
+      await page.click('搁置的文件');
+      await page.until(() => page.notices.length === 2 && page.text.includes(reason), 'second attempt');
+      assert.deepEqual(page.notices, [reason, reason]);
     });
 
     test('the workspace can be switched', async () => {
@@ -131,6 +166,10 @@ for (const mode of MODES) {
 
       const deleted = await page.diff('gone.txt');
       assert.deepEqual([deleted.left.text, deleted.right.text], [lines('one', 'two'), '']);
+      // 整个侧栏只有一处选中。
+      await page.until(() => page.selected.join() === 'D  gone.txt', 'selected file');
+      await page.diff('shelf.txt');
+      await page.until(() => page.selected.join() === 'M shelf.txt', 'another selected file');
       // 重命名的文件与原来的文件比较。
       const renamed = await page.diff('new.txt');
       assert.deepEqual([renamed.left.title, renamed.right.title], ['#1 old.txt', '#1 new.txt']);
@@ -167,12 +206,17 @@ for (const mode of MODES) {
       for (const name of names) server.write(name, 'x');
       for (let i = 0; i < names.length; i += 100) server.open(['add'], ...names.slice(i, i + 100));
       const page = start();
-      for (let shown = 100; shown < 1500; shown += 100) {
-        const label = /显示其余 \d+ 个文件/;
-        const [button] = await page.until(() => label.exec(page.text), 'more files');
-        await page.click(button);
-        await page.until(() => !page.text.includes(button), 'longer list');
+      await page.shows('../many');
+      if (!mode.tree) {
+        // 可以点击的行每个占两个节点，每次增加 100 个文件，至多 1500 个。
+        for (let shown = 100; shown < 1500; shown += 100) {
+          const label = /显示其余 \d+ 个文件/;
+          const [button] = await page.until(() => label.exec(page.text), 'more files');
+          await page.click(button);
+          await page.until(() => !page.text.includes(button), 'longer list');
+        }
       }
+      assert.equal(page.text.match(/ \.\.\/many$/gm)?.length, mode.tree ? names.length : 1500);
       for (let i = 0; i < names.length; i += 100) server.open(['revert'], ...names.slice(i, i + 100));
       rmSync(server.at('many'), { recursive: true });
     });

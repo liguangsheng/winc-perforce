@@ -44,6 +44,7 @@
   "change.shelved": "搁置的文件",
   "change.noFiles": "没有文件。",
   "files.more": "显示其余 {count} 个文件",
+  "files.rest": "还有 {count} 个文件没有列出。",
   "find.action": "按编号查看变更列表",
   "find.hint": "变更列表编号",
   "find.invalid": "{value} 不是有效的变更列表编号。",

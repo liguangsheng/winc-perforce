@@ -44,6 +44,7 @@
   "change.shelved": "Shelved",
   "change.noFiles": "There are no files.",
   "files.more": "Show {count} more files",
+  "files.rest": "{count} more files are not listed.",
   "find.action": "Show a Changelist by Number",
   "find.hint": "Changelist number",
   "find.invalid": "{value} is not a changelist number.",

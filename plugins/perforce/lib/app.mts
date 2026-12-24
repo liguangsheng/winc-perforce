@@ -8,6 +8,7 @@ import { setLocale, t } from './i18n.mts';
 import { type FailureKind, type P4, P4Error } from './p4.mts';
 import { Place } from './place.mts';
 import type { Settings, Workspace } from './protocol.mts';
+import { Rows } from './rows.mts';
 import type { Rpc } from './rpc.mts';
 import { Session } from './session.mts';
 
@@ -55,8 +56,9 @@ export class App {
 
   start(): void {
     this.rpc
-      .on('winc/initialize', ({ locale, settings, workspace }) => {
+      .on('winc/initialize', ({ capabilities, locale, settings, workspace }) => {
         setLocale(locale);
+        if (!capabilities.nodes.includes('tree')) this.page.rows = new Rows(this.page);
         this.settings = settings;
         this.#open(workspace);
       })
@@ -77,7 +79,11 @@ export class App {
         else if (this.session.status !== 'connecting') this.#connect();
       })
       .on('winc/pageClosed', () => this.page.closed())
-      .on('winc/click', ({ id }) => this.page.click(id))
+      .on('winc/click', ({ id, item }) => this.page.click(item ?? id))
+      .on('winc/change', (change) => {
+        if (change.property === 'expanded') this.page.toggle(change.item, change.value);
+        else this.page.select(change.id);
+      })
       .on('winc/exit', () => process.exit(0));
   }
 

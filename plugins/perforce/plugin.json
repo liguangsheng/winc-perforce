@@ -48,9 +48,11 @@
       "lib/p4.mts",
       "lib/place.mts",
       "lib/protocol.mts",
+      "lib/rows.mts",
       "lib/rpc.mts",
       "lib/session.mts",
-      "lib/view.mts"
+      "lib/view.mts",
+      "lib/width.mts"
     ]
   },
   "contributes": {

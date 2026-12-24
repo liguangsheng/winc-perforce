@@ -4,39 +4,47 @@ import { DEFAULT } from './changes.mts';
 import type { DescribedChange, DescribedFile, OpenedFile, PendingChange } from './changes.mts';
 import { t } from './i18n.mts';
 import { baseName, dirName } from './place.mts';
-import type { PageNode } from './protocol.mts';
-import { View, chevron, clip, column, dim, letter, muted, notice, row, text } from './view.mts';
+import type { FileMark, PageNode } from './protocol.mts';
+import { type Item, View, clip, column, dim, muted, notice, row, text } from './view.mts';
+import { clipWidth } from './width.mts';
 
-/** 每个变更列表起初显示的文件数，以及每次增加的数量。 */
-const FILES = 100;
-/** 整页至多显示的文件数，每个占两个节点，一页的上限为 4096 个。 */
-const MAX_FILES = 1500;
-/** 默认宽度的侧栏中一行大约容纳的宽度，以字号为单位。更长的内容截短，每个文件因此只占一行。 */
-const LINE = 18.5;
-/** 标题行的箭头和它与文字的间距所占的宽度。 */
-const ARROW = 1.4;
-/** 每一级缩进的空格数，与文件树的缩进大致同宽。变更列表之下是文件和搁置的文件，后者之下是它的文件。 */
-const INDENT = 5;
+/** 工作区名称至多的宽度，以字号为单位，在默认宽度的侧栏中与两个按钮排在一行。 */
+const MAX_CLIENT = 12;
+/**
+ * 整页列出的文件的总量，每个文件按路径的字符数加 100 计。Winc 一页至多接受 10000 项、100 万个字符和
+ * 4 MiB 的消息，超出时列表不完整，或者整个不显示。
+ */
+const CAPACITY = 600_000;
 const MAX_DESCRIPTION = 2000;
+/** 变更列表的说明在标题之后和悬停提示中至多的字符数，后者的上限为 500，包括省略号。 */
+const MAX_DETAIL = 200;
+const MAX_TOOLTIP = 499;
+
+/** 文件的操作对应的状态，其余的都是修改。 */
+const MARKS: Partial<Record<string, FileMark>> = {
+  add: 'added',
+  branch: 'added',
+  import: 'added',
+  delete: 'deleted',
+  purge: 'deleted',
+  archive: 'deleted',
+  'move/delete': 'deleted',
+  'move/add': 'renamed',
+};
 
 export class ChangesPage extends View {
-  /** 展开或收起过的部分的键，变更列表起初展开，搁置的文件起初收起。 */
-  #flipped = new Set<string>();
-  /** 展开后读取的内容，键为编号，正在读取时没有。 */
+  /** 读取的变更列表，键为编号，正在读取时没有。 */
   #details = new Map<string, DescribedChange>();
-  /** 显示的文件数不同于 {@link FILES} 的变更列表。 */
-  #shown = new Map<string, number>();
+  /** 没有读到的变更列表和原因，键为编号。 */
+  #failures = new Map<string, string>();
   /** 按编号查看的变更列表的编号。 */
   #found: string | null = null;
-  /** 最近查看的文件。 */
-  #current: string | null = null;
-  /** 本次绘制还可以显示的文件数。 */
+  /** 本次绘制还可以列出的文件的总量，见 {@link CAPACITY}。 */
   #room = 0;
 
   reset(): void {
-    this.#flipped.clear();
     this.#details.clear();
-    this.#shown.clear();
+    this.#failures.clear();
     this.#found = null;
     this.invalidate();
   }
@@ -44,19 +52,18 @@ export class ChangesPage extends View {
   protected override render(): PageNode[] {
     const { session, changes } = this.app;
     if (!session.ready) return this.#connection();
-    const client = clipWidth(session.info.clientName ?? '', LINE - 6.5);
+    const client = clipWidth(session.info.clientName ?? '', MAX_CLIENT);
     const header = row(
       this.line('client', [client, dim('  ▾')], () => this.app.switchClient()),
       this.icon('refresh', 'winc:refresh', t('refresh'), () => this.app.refresh()),
       this.icon('find', 'winc:search', t('find.action'), () => this.#find()),
     );
     if (!changes?.pending) return [header, muted(t('loading'))];
-    this.#room = MAX_FILES;
-    const nodes: PageNode[] = [];
+    this.#room = CAPACITY;
     const found = this.#found && this.#details.get(this.#found);
-    if (found) nodes.push(...this.#listFound(found));
-    for (const change of changes.pending) nodes.push(...this.#pending(change));
-    if (!changes.pending.length) nodes.push(muted(t('pending.none')));
+    const nodes = found ? this.#listFound(found) : [];
+    const pending = changes.pending.map((change) => this.#pending(change));
+    nodes.push(pending.length ? this.tree('pending', pending) : muted(t('pending.none')));
     return [column(header, ...nodes)];
   }
 
@@ -98,107 +105,99 @@ export class ChangesPage extends View {
     }
   }
 
-  /** 待提交的变更列表和它的文件，之后是搁置的文件。 */
-  #pending({ id, description, files, shelved }: PendingChange): PageNode[] {
-    const key = `pending:${id}`;
-    const open = !this.#flipped.has(key);
-    const title = id === DEFAULT ? t('change.default') : `#${id}`;
-    const nodes = [this.#header(0, key, open, title, firstLine(description), files.length)];
-    if (!open) return nodes;
+  /** 待提交的变更列表，其中先是签出的文件，然后是搁置的文件。 */
+  #pending({ id, description, files, shelved }: PendingChange): Item {
     const { diffs, place } = this.app;
+    const key = `pending:${id}`;
     const nameOf = ({ path }: OpenedFile) => place?.relative(path) ?? path;
-    nodes.push(...this.#files(1, key, files, nameOf, (file) => diffs.opened(file)));
-    if (shelved) nodes.push(...this.#shelf(id));
-    return nodes;
+    const items = this.#files(key, files, nameOf, (file) => diffs.opened(file));
+    if (shelved) items.push(this.#shelf(id));
+    const detail = clip(description.split(/\r?\n/, 1)[0], MAX_DETAIL);
+    return {
+      id: key,
+      text: id === DEFAULT ? t('change.default') : `#${id}`,
+      detail,
+      tooltip: detail === description ? undefined : clip(description, MAX_TOOLTIP),
+      count: files.length,
+      expandable: true,
+      expanded: true,
+      items,
+    };
   }
 
-  /** 变更列表 `id` 搁置的文件，展开时才读取。 */
-  #shelf(id: string): PageNode[] {
+  /** 变更列表 `id` 搁置的文件，每次展开时读取，读完之前显示上次的。 */
+  #shelf(id: string): Item {
     const key = `shelf:${id}`;
-    const open = this.#flipped.has(key);
     const files = this.#details.get(id)?.files;
-    const nodes = [this.#header(1, key, open, t('change.shelved'), '', files?.length, () => this.#read(key, id))];
-    if (!open) return nodes;
-    return [...nodes, ...(files ? this.#described(2, key, files) : [muted(t('loading'))])];
+    return {
+      id: key,
+      text: t('change.shelved'),
+      icon: 'winc:archive',
+      count: files?.length,
+      items: files ? this.#described(key, files) : [remark(key, this.#failures.get(id) ?? t('loading'))],
+      toggle: (open) => open && this.#read(id),
+    };
   }
 
-  /** 按编号查看的变更列表，点击标题关闭。 */
+  /** 按编号查看的变更列表。标题收起时关闭，它与文件之间是完整的说明，两者因此各是一个列表。 */
   #listFound({ id, user, description, pending, files }: DescribedChange): PageNode[] {
     const close = () => {
       this.#found = null;
       this.invalidate();
     };
     const about = [user, pending && t('change.shelved')].filter(Boolean).join(' · ');
-    const title = this.line('found', [`#${id}`, dim(`  ${about}`)], close, { arrow: chevron(true, 0) });
-    return [title, muted(clip(description, MAX_DESCRIPTION)), ...this.#described(1, 'found', files)];
+    const title = { id: `found:${id}`, text: `#${id}`, detail: about, expandable: true, expanded: true, toggle: close };
+    return [
+      this.tree('found', [title]),
+      muted(clip(description, MAX_DESCRIPTION)),
+      this.tree('found-files', this.#described('found', files)),
+    ];
   }
 
-  #described(level: number, key: string, files: DescribedFile[]): PageNode[] {
-    if (!files.length) return [muted(t('change.noFiles'))];
-    return this.#files(level, key, files, (file) => file.name, (file) => this.app.diffs.described(file));
+  #described(key: string, files: DescribedFile[]): Item[] {
+    if (!files.length) return [remark(key, t('change.noFiles'))];
+    const { diffs, session } = this.app;
+    return this.#files(key, files, (file) => session.relative(file.name), (file) => diffs.described(file));
   }
 
-  /** 缩进 `level` 级、点击后展开或收起的标题行，`expand` 在展开时执行。 */
-  #header(
-    level: number,
-    key: string,
-    open: boolean,
-    title: string,
-    about: string,
-    count?: number,
-    expand?: () => unknown,
-  ): PageNode {
-    const flip = () => {
-      if (!this.#flipped.delete(key)) this.#flipped.add(key);
-      this.invalidate();
-      return open ? undefined : expand?.();
-    };
-    const total = count === undefined ? '' : `  ${count}`;
-    const label = clipWidth(about, LINE - ARROW - width(`${indent(level)}${title}  ${total}`));
-    const spans = [title, ...(about ? [dim(`  ${label}`)] : []), dim(total)];
-    return this.line(`toggle:${key}`, spans, flip, { arrow: chevron(open, level) });
-  }
-
-  #files<File extends { action: string }>(
-    level: number,
+  /** 列表 `key` 中的文件，点击时执行 `open`。 */
+  #files<File extends { depot: string; action: string }>(
     key: string,
     files: File[],
     nameOf: (file: File) => string,
     open: (file: File) => unknown,
-  ): PageNode[] {
-    const shown = Math.min(files.length, this.#shown.get(key) ?? FILES, this.#room);
-    this.#room -= shown;
-    const rows: PageNode[] = files.slice(0, shown).map((file, index) => {
-      const id = `file:${key}:${index}`;
-      const view = () => {
-        this.#current = id;
-        this.invalidate();
-        return open(file);
-      };
+  ): Item[] {
+    const items: Item[] = [];
+    // 每个列表至多占剩余的一半，很长的列表之后仍能列出别的文件。
+    const limit = this.#room / 2;
+    let used = 0;
+    for (const file of files) {
       const path = nameOf(file);
+      used += path.length + 100;
+      if (used > limit) break;
       const name = baseName(path);
-      const mark = letter(file.action);
-      // 目录只留下最后几级，它们最能区分同名的文件。
-      const folder = clipStart(dirName(path), LINE - width(`${indent(level)}${mark.text}${name}  `));
-      const spans = [indent(level), mark, name, ...(folder ? [dim(`  ${folder}`)] : [])];
-      return this.line(id, spans, view, { selected: this.#current === id });
-    });
-    const rest = files.length - shown;
-    if (rest > 0) {
-      const more = () => {
-        this.#shown.set(key, shown + FILES);
-        this.invalidate();
-      };
-      rows.push(this.button(`files:${key}`, t('files.more', { count: rest }), more, { disabled: this.#room === 0 }));
+      items.push({
+        id: `${key} ${file.depot}`,
+        text: name,
+        detail: dirName(path),
+        file: name,
+        mark: MARKS[file.action] ?? 'modified',
+        click: () => open(file),
+      });
     }
-    return rows;
+    this.#room -= Math.min(used, limit);
+    const rest = files.length - items.length;
+    if (rest) items.push(remark(key, t('files.rest', { count: rest })));
+    return items;
   }
 
-  async #read(key: string, id: string): Promise<void> {
+  async #read(id: string): Promise<void> {
+    this.#failures.delete(id);
+    this.invalidate();
     try {
       this.#details.set(id, await this.app.connection.changes.describe(id));
     } catch (error) {
-      this.#flipped.delete(key);
+      if (error instanceof Error) this.#failures.set(id, error.message);
       throw error;
     } finally {
       this.invalidate();
@@ -217,44 +216,5 @@ export class ChangesPage extends View {
   }
 }
 
-const firstLine = (description: string) => description.split(/\r?\n/, 1)[0];
-
-const indent = (level: number) => ' '.repeat(level * INDENT);
-
-/** 各类字符的宽度，以字号为单位。界面字体不等宽，插件也无法量取，只能分档估计，取值偏大以免折行。 */
-const WIDTHS: [kind: RegExp, width: number][] = [
-  [/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60]/, 1],
-  [/\s/, 0.3],
-  [/[fijlrtI.,:;'|!()[\]/\\·-]/, 0.37],
-  [/[mwMW@%…]/, 0.92],
-];
-const widthOf = (char: string) => WIDTHS.find(([kind]) => kind.test(char))?.[1] ?? 0.62;
-const width = (content: string) => [...content].reduce((total, char) => total + widthOf(char), 0);
-
-/** 截短到宽度 `max`，末尾写作省略号。 */
-function clipWidth(content: string, max: number): string {
-  if (width(content) <= max) return content;
-  let kept = '';
-  let used = widthOf('…');
-  for (const char of content) {
-    used += widthOf(char);
-    if (used > max) break;
-    kept += char;
-  }
-  return `${kept}…`;
-}
-
-/** 从开头截短到宽度 `max`，剩下的从某一级目录开始。 */
-function clipStart(folder: string, max: number): string {
-  if (width(folder) <= max) return folder;
-  const parts = folder.split(/[\\/]/);
-  const separator = folder.includes('\\') ? '\\' : '/';
-  let kept = '';
-  while (parts.length) {
-    const next = kept ? `${parts.at(-1)}${separator}${kept}` : (parts.at(-1) ?? '');
-    if (width(`…${separator}${next}`) > max) break;
-    kept = next;
-    parts.pop();
-  }
-  return kept ? `…${separator}${kept}` : '';
-}
+/** 列表 `key` 中的一行说明，代替没有列出的文件。 */
+const remark = (key: string, content: string): Item => ({ id: `${key} remark`, text: content, mark: 'ignored' });

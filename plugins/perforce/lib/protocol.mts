@@ -27,13 +27,26 @@ export interface Workspace {
 
 /** Winc 发来的通知，键为方法，值为参数。 */
 export interface Events {
-  'winc/initialize': { protocol: number; locale: string; settings: Settings; workspace: Workspace | null };
+  'winc/initialize': {
+    protocol: number;
+    /** 这个版本的 Winc 支持的功能，`nodes` 为页面节点的种类。 */
+    capabilities: { nodes: string[] };
+    locale: string;
+    settings: Settings;
+    workspace: Workspace | null;
+  };
   'winc/settingsChanged': { settings: Settings };
   'winc/workspaceChanged': Workspace;
   'winc/connectionChanged': { host: string; state: 'connected' | 'stalled' | 'lost' };
   'winc/pageOpened': { page: string; tab: number };
   'winc/pageClosed': { page: string; tab: number };
-  'winc/click': { page: string; tab: number; id: string };
+  /** `item` 为点击的树形列表中的项。 */
+  'winc/click': { page: string; tab: number; id: string; item?: string };
+  /** 用户在树形列表中选中了另一项，或者展开、收起了一项。 */
+  'winc/change': { page: string; tab: number; id: string } & (
+    | { property: 'selected'; value: string | null }
+    | { property: 'expanded'; item: string; value: boolean }
+  );
   'winc/exit': object;
 }
 
@@ -89,7 +102,7 @@ export interface RunResult {
 /** 段落中的一段文字，字符串没有样式。 */
 export type Span = string | { text: string; dim?: boolean; fg?: string };
 
-export type PageNode = TextNode | ButtonNode | BoxNode | SvgNode;
+export type PageNode = TextNode | ButtonNode | BoxNode | SvgNode | TreeNode;
 
 export interface TextNode {
   type: 'text';
@@ -126,3 +139,36 @@ export interface SvgNode {
   width: number;
   height: number;
 }
+
+/** 与 Winc 的文件树外观相同的列表，选中和展开的状态由 Winc 保留。较早的 Winc 没有这种节点。 */
+export interface TreeNode {
+  type: 'tree';
+  id: string;
+  items: TreeItem[];
+  /** 选中的项，`null` 表示取消选中。与上次给出的相同或没有给出时，保留用户的选择。 */
+  selected?: string | null;
+}
+
+export interface TreeItem {
+  /** 在所在的列表中唯一，内容更新后不变，Winc 据此保留状态。 */
+  id: string;
+  text: string;
+  /** 名称之后的淡色文字，放不下时从末尾截短。 */
+  detail?: string;
+  /** 没有给出时，Winc 在文字放不下时提示完整的文字。 */
+  tooltip?: string;
+  icon?: string;
+  /** 文件名，决定类型图标。 */
+  file?: string;
+  mark?: FileMark;
+  /** 显示在右端的数量。 */
+  count?: number;
+  items?: TreeItem[];
+  /** 没有子项时也显示箭头。 */
+  expandable?: boolean;
+  /** 与上次给出的相同或没有给出时，保留用户的选择。 */
+  expanded?: boolean;
+}
+
+/** 文件的状态，决定名称的颜色和右端的字母。`ignored` 只使名称变淡。 */
+export type FileMark = 'added' | 'modified' | 'deleted' | 'renamed' | 'ignored';
