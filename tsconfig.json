@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    // Node 直接运行 .mts，去掉类型后就是最终的代码，tsc 只做检查。
+    "noEmit": true,
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "nodenext",
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": ["plugins/**/*.mts", "tests/**/*.mts"]
+}

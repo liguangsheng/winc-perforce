@@ -19,7 +19,7 @@ Winc's diff view shifts the two sides against each other where a change adds or 
 
 - Winc 0.3.1031-nightly.3 or later. Earlier versions do not support code plugins. For example, 0.3.1030 reports that "type" is "code", expected "declarative".
 - The Perforce command-line client `p4`. For a remote folder, install it on the remote host.
-- Node.js 20 or later on the computer that runs Winc.
+- Node.js 22.18 or later on the computer that runs Winc.
 
 The plugin uses your existing P4CONFIG, environment and `p4 set` configuration. Environment variables that an SSH host sets only in interactive shells are not visible to it. Enter the server, user and workspace in the plugin's settings in that case.
 

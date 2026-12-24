@@ -7,9 +7,10 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
-import { Codec } from './encoding.mjs';
-import { parseMarshal } from './marshal.mjs';
-import { RpcError } from './rpc.mjs';
+import { Codec } from './encoding.mts';
+import { parseMarshal } from './marshal.mts';
+import type { Place } from './place.mts';
+import { type Rpc, RpcError } from './rpc.mts';
 
 /** 同时运行的命令数。Winc 对每个插件最多同时执行 8 个 `winc/run`。 */
 const MAX_RUNNING = 6;
@@ -18,40 +19,76 @@ const TIMEOUT = 120;
 
 const LOGIN_NEEDED =
   /P4PASSWD\) invalid or unset|session has expired|session was logged out|please login|must login|not logged in|p4 login2?'/i;
-const RPC_KINDS = { [-32006]: 'offline', [-32007]: 'missing', [-32010]: 'denied' };
+const RPC_KINDS: Partial<Record<number, FailureKind>> = {
+  [-32006]: 'offline',
+  [-32007]: 'missing',
+  [-32010]: 'denied',
+};
 
 /**
- * p4 命令失败。`kind` 为 `missing`（找不到 p4）、`denied`（未授权）、`offline`（主机断开）、`connect`
- * （连不上服务器）、`trust`（未信任指纹）、`login`、`interrupted`（连接已被取代）或 `failed`。
+ * 失败的种类：`missing`（找不到 p4）、`denied`（未授权）、`offline`（主机断开）、`connect`（连不上服务器）、
+ * `trust`（未信任指纹）、`login`、`interrupted`（连接已被取代）或 `failed`。
  */
+export type FailureKind = 'missing' | 'denied' | 'offline' | 'connect' | 'trust' | 'login' | 'interrupted' | 'failed';
+
+/** p4 命令失败。 */
 export class P4Error extends Error {
-  constructor(kind, message) {
+  readonly kind: FailureKind;
+
+  constructor(kind: FailureKind, message: string) {
     super(message.trim());
     this.name = 'P4Error';
     this.kind = kind;
   }
 }
 
+export type Log = (line: string) => void;
+
+export interface P4Options {
+  rpc: Rpc;
+  log: Log;
+  place: Place;
+  port?: string;
+  user?: string;
+  client?: string;
+  charset?: string;
+  legacy?: string | null;
+}
+
+/** 命令的输出，在 SSH 主机上运行的已由 Winc 转换为文字。 */
+interface Output {
+  code: number | null;
+  stdout: string | Buffer;
+  stderr: string | Buffer;
+}
+
+/** `-G` 和 `-Mj` 输出的一条记录。有 `severity` 的是说明或错误，只有 `level` 的是提示，其余是命令的结果。 */
+interface P4Record {
+  severity?: string | number;
+  level?: string | number;
+  data: string;
+}
+
 /** 与一个服务器、一个工作区的连接。换目录或重新连接时建立新的连接并关闭旧的。 */
 export class P4 {
   static #running = 0;
-  static #waiting = [];
+  static #waiting: (() => void)[] = [];
 
   /** 以下三项在连接期间确定，空字符串表示沿用环境中的配置。 */
-  client;
-  charset;
+  client: string;
+  charset: string;
   unicode = false;
 
-  #rpc;
-  #log;
-  #place;
-  #port;
-  #user;
+  #rpc: Rpc;
+  #log: Log;
+  #place: Place;
+  #port: string;
+  #user: string;
   #utf8 = new Codec();
-  #legacy;
+  #legacy: Codec;
   #closing = new AbortController();
 
-  constructor({ rpc, log, place, port = '', user = '', client = '', charset = '', legacy = null }) {
+  constructor({ rpc, log, place, port = '', user = '', client = '', charset = '', legacy = null }: P4Options) {
     this.#rpc = rpc;
     this.#log = log;
     this.#place = place;
@@ -63,28 +100,31 @@ export class P4 {
   }
 
   /** 终止正在运行的命令，之后的命令一律失败。 */
-  close() {
+  close(): void {
     this.#closing.abort();
   }
 
-  get closed() {
+  get closed(): boolean {
     return this.#closing.signal.aborted;
   }
 
-  get #codec() {
+  get #codec(): Codec {
     return this.unicode || !this.#place.windows ? this.#utf8 : this.#legacy;
   }
 
   /**
    * 运行命令，返回带字段的记录 `stats` 和 p4 的说明 `messages`。`file` 为文件参数，`allowErrors` 为真时
-   * 出错也返回，由调用者判断。
+   * 出错也返回，由调用者判断。`Fields` 是这条命令返回的字段。
    */
-  async tagged(args, { file, allowErrors = false } = {}) {
+  async tagged<Fields>(
+    args: string[],
+    { file, allowErrors = false }: { file?: string; allowErrors?: boolean } = {},
+  ): Promise<{ stats: Fields[]; messages: string[] }> {
     const format = this.#place.remote ? ['-ztag', '-Mj'] : ['-G'];
     const { code, stdout, stderr } = await this.#run(args, { file, flags: format });
-    const records = this.#place.remote
-      ? parseJsonLines(stdout)
-      : parseMarshal(stdout, (bytes) => this.#codec.decode(bytes));
+    const output: unknown[] =
+      typeof stdout === 'string' ? parseJsonLines(stdout) : parseMarshal(stdout, (bytes) => this.#codec.decode(bytes));
+    const records = output as P4Record[];
     if (!records.length && code !== 0) throw classify(this.#text(stderr) || `p4 ${args[0]}: ${code}`);
     const stats = records.filter((record) => record.severity === undefined && record.level === undefined);
     const messages = records.filter((record) => record.severity !== undefined);
@@ -92,11 +132,14 @@ export class P4 {
     if (login) throw new P4Error('login', login.data);
     const errors = messages.filter(({ severity }) => Number(severity) >= 3);
     if (errors.length && !allowErrors) throw new P4Error('failed', errors.map(({ data }) => data).join(''));
-    return { stats, messages: messages.map(({ data }) => data.trim()) };
+    return { stats: stats as Fields[], messages: messages.map(({ data }) => data.trim()) };
   }
 
   /** 运行命令并返回原样的输出，`input` 为标准输入，`content` 表示输出是文件的内容。 */
-  async raw(args, { file, input, content = false } = {}) {
+  async raw(
+    args: string[],
+    { file, input, content = false }: { file?: string; input?: string; content?: boolean } = {},
+  ): Promise<string> {
     const { code, stdout, stderr } = await this.#run(args, { file, input });
     const explanation = this.#text(stderr).trim();
     if (code !== 0) throw classify(explanation || this.#text(stdout));
@@ -107,12 +150,12 @@ export class P4 {
   }
 
   /** 解码不是 UTF-8 的文件内容，写法与 {@link raw} 相同。 */
-  decode(bytes) {
+  decode(bytes: Buffer): string {
     return this.#codec.decodeContent(bytes);
   }
 
-  #globals() {
-    const flags = [];
+  #globals(): string[] {
+    const flags: string[] = [];
     // p4 优先相信环境变量 PWD，SSH 主机上它是登录时的目录，P4CONFIG 会因此失效，需要指明目录。
     // Windows 没有这个变量，而且命令行无法传递代码页以外的目录名。
     if (this.#place.remote && !this.#place.windows) flags.push('-d', this.#place.root);
@@ -125,7 +168,10 @@ export class P4 {
     return flags;
   }
 
-  async #run(args, { file, flags = [], input }) {
+  async #run(
+    args: string[],
+    { file, flags = [], input }: { file?: string; flags?: string[]; input?: string },
+  ): Promise<Output> {
     const argv = [...this.#globals(), ...flags];
     if (file === undefined) {
       argv.push(...args);
@@ -136,7 +182,7 @@ export class P4 {
       argv.push('-x', '-', ...args);
       input = `${file}\n`;
     }
-    if (P4.#running >= MAX_RUNNING) await new Promise((resolve) => P4.#waiting.push(resolve));
+    if (P4.#running >= MAX_RUNNING) await new Promise<void>((resolve) => P4.#waiting.push(resolve));
     P4.#running++;
     const started = Date.now();
     try {
@@ -151,7 +197,7 @@ export class P4 {
     }
   }
 
-  async #onHost(argv, stdin) {
+  async #onHost(argv: string[], stdin?: string): Promise<Output> {
     const cwd = this.#place.location(this.#place.root);
     const params = { argv: ['p4', ...argv], cwd, stdin, timeout: TIMEOUT };
     let reply;
@@ -166,7 +212,7 @@ export class P4 {
     return reply;
   }
 
-  #locally(argv, input) {
+  #locally(argv: string[], input?: string): Promise<Output> {
     const program = findProgram();
     if (!program) throw new P4Error('missing', 'p4');
     const { signal } = this.#closing;
@@ -174,10 +220,13 @@ export class P4 {
       const { PWD, ...env } = process.env;
       const options = { cwd: this.#place.root, env, windowsHide: true, signal, timeout: TIMEOUT * 1000 };
       const child = spawn(program, argv, options);
-      const [stdout, stderr] = [[], []];
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
       child.stdout.on('data', (chunk) => stdout.push(chunk));
       child.stderr.on('data', (chunk) => stderr.push(chunk));
-      child.on('error', (error) => reject(new P4Error(error.code === 'ENOENT' ? 'missing' : 'failed', error.message)));
+      child.on('error', ({ code, message }: NodeJS.ErrnoException) => {
+        reject(new P4Error(code === 'ENOENT' ? 'missing' : 'failed', message));
+      });
       child.on('close', (code) => {
         if (code === null) reject(new P4Error('failed', `p4: no reply in ${TIMEOUT} s`));
         else resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
@@ -188,14 +237,14 @@ export class P4 {
     });
   }
 
-  #text(output, content = false) {
+  #text(output: string | Buffer, content = false): string {
     if (typeof output === 'string') return output;
     return content ? this.#codec.decodeContent(output) : this.#codec.decode(output);
   }
 }
 
 /** 按 p4 写到标准错误的说明判断失败的种类，这些失败没有结构化的记录。 */
-function classify(text) {
+function classify(text: string): P4Error {
   if (LOGIN_NEEDED.test(text)) return new P4Error('login', text);
   if (/p4 trust|authenticity of|IDENTIFICATION HAS CHANGED/i.test(text)) return new P4Error('trust', text);
   if (/Connect to server failed|TCP (connect|receive|send)|SSL (connect|receive)|partner exited/i.test(text)) {
@@ -204,10 +253,10 @@ function classify(text) {
   return new P4Error('failed', text);
 }
 
-let program;
+let program: string | undefined;
 
 /** 返回 PATH 中 p4 的绝对路径。Windows 按名称启动程序时会先查找工作目录，不能交给系统查找。 */
-function findProgram() {
+function findProgram(): string | undefined {
   if (process.platform !== 'win32') return 'p4';
   program ??= (process.env.PATH ?? '')
     .split(';')
@@ -218,7 +267,7 @@ function findProgram() {
   return program;
 }
 
-function parseJsonLines(text) {
+function parseJsonLines(text: string): unknown[] {
   return text
     .split('\n')
     .filter((line) => line.trim())

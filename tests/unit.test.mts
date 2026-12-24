@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { alignTexts } from '../plugins/perforce/lib/align.mjs';
-import { compare, shiftChanges } from '../plugins/perforce/lib/compare.mjs';
-import { Codec, legacyEncoding } from '../plugins/perforce/lib/encoding.mjs';
-import { parseMarshal } from '../plugins/perforce/lib/marshal.mjs';
-import { Place, unescapeSpec } from '../plugins/perforce/lib/place.mjs';
+import { alignTexts } from '../plugins/perforce/lib/align.mts';
+import { compare, shiftChanges } from '../plugins/perforce/lib/compare.mts';
+import { Codec, legacyEncoding } from '../plugins/perforce/lib/encoding.mts';
+import { parseMarshal } from '../plugins/perforce/lib/marshal.mts';
+import { Place, unescapeSpec } from '../plugins/perforce/lib/place.mts';
 
 test('legacy text round-trips and UTF-8 is still recognised', () => {
   const codec = new Codec('gbk');
@@ -32,7 +32,7 @@ test('the legacy encoding follows the system region', () => {
 });
 
 test('marshalled dictionaries keep byte lengths', () => {
-  const string = (text) => {
+  const string = (text: string) => {
     const bytes = Buffer.from(text);
     const head = Buffer.alloc(5, 's');
     head.writeInt32LE(bytes.length, 1);
@@ -40,7 +40,7 @@ test('marshalled dictionaries keep byte lengths', () => {
   };
   const level = Buffer.from([0x69, 2, 0, 0, 0]);
   const record = Buffer.concat([Buffer.from('{'), string('data'), string('中0{'), string('level'), level, Buffer.from('0')]);
-  const read = (buffer) => parseMarshal(buffer, (bytes) => bytes.toString());
+  const read = (buffer: Buffer) => parseMarshal(buffer, (bytes) => bytes.toString());
   assert.deepEqual(read(Buffer.concat([record, record])), [{ data: '中0{', level: 2 }, { data: '中0{', level: 2 }]);
   assert.throws(() => read(Buffer.from('Enter password: ')), SyntaxError);
 });
@@ -64,7 +64,7 @@ test('places translate between p4 and Winc paths', () => {
   assert.equal(unescapeSpec('a %231 %40x 100%25%2A.txt'), 'a #1 @x 100%*.txt');
 });
 
-const rows = (a, b) => alignTexts(a, b).map((text) => text.split('\n').slice(0, -1));
+const rows = (a: string, b: string) => alignTexts(a, b).map((text) => text.split('\n').slice(0, -1));
 
 test('unchanged lines get the same number on both sides', () => {
   // 补的行在两侧不同，也不是空行，Winc 才不会把它们和别的行对应起来。
@@ -87,7 +87,7 @@ test('texts without a common line are left alone', () => {
 
 test('every change takes the same lines on both sides and the content stays the same', () => {
   let seed = 7;
-  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   for (const size of [...Array(2000).fill(12), ...Array(200).fill(60), ...Array(10).fill(1500)]) {
     const line = () => ['', '', '}', '    }', '    return;', `code ${random(size)}`][random(6)];
     const a = Array.from({ length: 2 + random(size) }, line);

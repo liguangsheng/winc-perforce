@@ -13,7 +13,7 @@
       "kind": "process",
       "command": "node",
       "args": [
-        "${plugin:dir}/main.mjs"
+        "${plugin:dir}/main.mts"
       ]
     },
     {
@@ -33,23 +33,24 @@
     }
   ],
   "main": {
-    "command": "node ${plugin:dir}/main.mjs",
+    "command": "node ${plugin:dir}/main.mts",
     "files": [
-      "lib/align.mjs",
-      "lib/app.mjs",
-      "lib/changes-page.mjs",
-      "lib/changes.mjs",
-      "lib/compare.mjs",
-      "lib/diffs.mjs",
-      "lib/encoding.mjs",
-      "lib/host.mjs",
-      "lib/i18n.mjs",
-      "lib/marshal.mjs",
-      "lib/p4.mjs",
-      "lib/place.mjs",
-      "lib/rpc.mjs",
-      "lib/session.mjs",
-      "lib/view.mjs"
+      "lib/align.mts",
+      "lib/app.mts",
+      "lib/changes-page.mts",
+      "lib/changes.mts",
+      "lib/compare.mts",
+      "lib/diffs.mts",
+      "lib/encoding.mts",
+      "lib/host.mts",
+      "lib/i18n.mts",
+      "lib/marshal.mts",
+      "lib/p4.mts",
+      "lib/place.mts",
+      "lib/protocol.mts",
+      "lib/rpc.mts",
+      "lib/session.mts",
+      "lib/view.mts"
     ]
   },
   "contributes": {

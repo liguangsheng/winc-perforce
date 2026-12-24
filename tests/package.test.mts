@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 
 const ROOT = new URL('../plugins/perforce/', import.meta.url);
-const read = (path) => readFileSync(new URL(path, ROOT), 'utf8');
+const read = (path: string) => readFileSync(new URL(path, ROOT), 'utf8');
 const manifest = JSON.parse(read('plugin.json'));
 const modules = readdirSync(new URL('lib', ROOT)).map((name) => `lib/${name}`);
 
@@ -16,7 +16,7 @@ test('every module is packed', () => {
 test('both languages have every text that is used, and no others', () => {
   const [chinese, english] = ['zh-CN', 'en-US'].map((name) => JSON.parse(read(`locales/${name}.json`)));
   assert.deepEqual(Object.keys(chinese), Object.keys(english));
-  const placeholders = (text) => [...text.matchAll(/\{\w+\}/g)].map(String).sort();
+  const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map(String).sort();
   for (const key of Object.keys(chinese)) assert.deepEqual(placeholders(chinese[key]), placeholders(english[key]), key);
 
   const source = modules.map(read).join('\n');

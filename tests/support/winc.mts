@@ -1,35 +1,77 @@
 // 测试用的 Winc：启动插件进程，应答它的请求，并记录它显示的内容。
 
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const MAIN = fileURLToPath(new URL('../../plugins/perforce/main.mjs', import.meta.url));
+import type {
+  Events,
+  Notifications,
+  PageNode,
+  Requests,
+  RunResult,
+  Settings,
+  Workspace,
+} from '../../plugins/perforce/lib/protocol.mts';
+
+const MAIN = fileURLToPath(new URL('../../plugins/perforce/main.mts', import.meta.url));
 const MANIFEST = new URL('../../plugins/perforce/plugin.json', import.meta.url);
+
+type NotificationMessage = {
+  [Method in keyof Notifications]: { id?: undefined; method: Method; params: Notifications[Method] };
+}[keyof Notifications];
+type RequestMessage = {
+  [Method in keyof Requests]: { id: number; method: Method; params: Requests[Method]['params'] };
+}[keyof Requests];
+
+/** 差异的一侧，是文件时没有 `text` 而有文件的位置。 */
+interface ShownSide extends Workspace {
+  title: string;
+  text: string;
+}
+
+interface ShownDiff {
+  title: string;
+  left: ShownSide;
+  right: ShownSide;
+}
+
+/** {@link Winc.until} 等到的值。 */
+type Truthy<Value> = Exclude<Value, false | 0 | '' | null | undefined>;
 
 export class Winc {
   /** 侧栏上的全部节点。 */
-  nodes = [];
-  diffs = [];
-  notices = [];
+  nodes: PageNode[] = [];
+  diffs: ShownDiff[] = [];
+  notices: string[] = [];
   log = '';
   /** 应答输入框的文字。 */
-  typed = null;
+  typed: string | null = null;
   /** 在选择列表中选择的一项，以及最近一次列出的内容。 */
-  picked = null;
-  listed = null;
+  picked: string | null = null;
+  listed: string[] = [];
   /** 与 SSH 主机的连接是否可用。 */
   online = true;
 
-  #child;
-  #env;
-  #remote;
-  #settings;
+  #child: ChildProcessWithoutNullStreams;
+  #env: NodeJS.ProcessEnv;
+  #remote: boolean;
+  #settings: Settings;
   #buffer = Buffer.alloc(0);
 
   /** `remote` 为真时工作区位于 SSH 主机，命令经 `winc/run` 运行。 */
-  constructor({ folder, env, remote = false, locale = 'zh-CN' }) {
+  constructor({
+    folder,
+    env,
+    remote = false,
+    locale = 'zh-CN',
+  }: {
+    folder: string;
+    env: NodeJS.ProcessEnv;
+    remote?: boolean;
+    locale?: string;
+  }) {
     this.#env = env;
     this.#remote = remote;
     this.#child = spawn(process.execPath, [MAIN], { env, stdio: 'pipe' });
@@ -38,82 +80,87 @@ export class Winc {
     // 插件退出时可能还有没写完的应答。
     this.#child.stdin.on('error', () => {});
     const { contributes } = JSON.parse(readFileSync(MANIFEST, 'utf8'));
-    this.#settings = Object.fromEntries(contributes.settings.map((setting) => [setting.key, setting.default]));
+    const entry = ({ key, default: value }: { key: string; default: unknown }) => [key, value];
+    this.#settings = Object.fromEntries(contributes.settings.map(entry)) as Settings;
     this.send('winc/initialize', { protocol: 1, locale, settings: this.#settings, workspace: this.location(folder) });
     this.send('winc/pageOpened', { page: 'changes', tab: 1 });
   }
 
-  stop() {
+  stop(): Promise<unknown> {
     this.send('winc/exit', {});
     return new Promise((resolve) => this.#child.once('close', resolve));
   }
 
-  location(path) {
+  location(path: string): Workspace {
     if (!this.#remote) return { path, remote: null };
     const wire = /^[A-Za-z]:/.test(path) ? `/${path.replaceAll('\\', '/')}` : path;
     return { path: null, remote: { host: 'box', path: wire } };
   }
 
-  native({ path, remote }) {
-    if (!remote) return path;
+  native({ path, remote }: Workspace): string {
+    if (!remote) return path ?? '';
     return /^\/[A-Za-z]:/.test(remote.path) ? remote.path.slice(1).replaceAll('/', '\\') : remote.path;
   }
 
   /** 用户修改了设置 `changed`。 */
-  changeSettings(changed) {
+  changeSettings(changed: Partial<Settings>): void {
     this.#settings = { ...this.#settings, ...changed };
     this.send('winc/settingsChanged', { settings: this.#settings });
   }
 
-  send(method, params) {
+  send<Method extends keyof Events>(method: Method, params: Events[Method]): void {
     this.#write({ method, params });
   }
 
   /** 等待 `check` 返回真值，超时后附上页面和插件的输出。 */
-  async until(check, what) {
+  async until<Value>(check: () => Value, what: string): Promise<Truthy<Value>> {
     const deadline = Date.now() + 15_000;
     for (;;) {
       const value = check();
-      if (value) return value;
+      if (value) return value as Truthy<Value>;
       if (Date.now() > deadline) assert.fail(`Timed out: ${what}\n${this.notices.join('\n')}\n--- page\n${this.text}\n--- log\n${this.log.slice(-2000)}`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   }
 
   /** 侧栏上的全部文字，每个节点一行。 */
-  get text() {
+  get text(): string {
     return this.nodes.map(textOf).filter(Boolean).join('\n');
   }
 
-  shows(part) {
+  shows(part: string): Promise<boolean> {
     return this.until(() => this.text.includes(part), `"${part}" on the page`);
   }
 
   /** 点击文字包含 `label` 的第 `index` 个按钮或行。 */
-  async click(label, index = 0) {
-    const matches = (node) => (node.type === 'button' ? node.text === label : node.click && node.children.some((child) => textOf(child).includes(label)));
-    const node = await this.until(() => this.nodes.filter(matches)[index], `control "${label}"`);
-    this.send('winc/click', { page: 'changes', tab: 1, id: node.id });
+  async click(label: string, index = 0): Promise<void> {
+    const matches = (node: PageNode) => {
+      if (node.type === 'button') return node.text === label;
+      return node.type === 'box' && node.click && node.children.some((child) => textOf(child).includes(label));
+    };
+    const ids = () => this.nodes.filter(matches).flatMap((node) => ('id' in node && node.id ? [node.id] : []));
+    const id = await this.until(() => ids()[index], `control "${label}"`);
+    this.send('winc/click', { page: 'changes', tab: 1, id });
   }
 
   /** 点击文件并返回显示的差异。 */
-  async diff(label, index) {
+  async diff(label: string, index?: number): Promise<ShownDiff> {
     const seen = this.diffs.length;
     await this.click(label, index);
     return this.until(() => this.diffs[seen], `diff of ${label}`);
   }
 
-  #write(message) {
+  #write(message: object): void {
     const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...message }));
     this.#child.stdin.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]));
   }
 
-  #receive(chunk) {
+  #receive(chunk: Buffer): void {
     this.#buffer = Buffer.concat([this.#buffer, chunk]);
     for (;;) {
       const header = this.#buffer.indexOf('\r\n\r\n');
       if (header < 0) return;
-      const size = Number(/\d+/.exec(this.#buffer.toString('latin1', 0, header))[0]);
+      const size = Number(/\d+/.exec(this.#buffer.toString('latin1', 0, header))?.[0]);
       if (this.#buffer.length < header + 4 + size) return;
       const message = JSON.parse(this.#buffer.toString('utf8', header + 4, header + 4 + size));
       this.#buffer = this.#buffer.subarray(header + 4 + size);
@@ -121,18 +168,20 @@ export class Winc {
     }
   }
 
-  async #handle({ id, method, params }) {
-    if (method === 'winc/render') this.nodes = flatten(params.nodes);
-    if (method === 'winc/notify') this.notices.push(params.message);
-    if (id === undefined) return;
+  async #handle(message: NotificationMessage | RequestMessage): Promise<void> {
+    if (message.method === 'winc/render') this.nodes = flatten(message.params.nodes);
+    if (message.method === 'winc/notify') this.notices.push(message.params.message);
+    if (message.id === undefined) return;
+    const { id } = message;
     try {
-      this.#write({ id, result: await this.#answer(method, params) });
+      this.#write({ id, result: await this.#answer(message) });
     } catch (error) {
-      this.#write({ id, error: { code: error.rpc ?? -32603, message: error.message } });
+      const { rpc = -32603, message: reason } = error as Error & { rpc?: number };
+      this.#write({ id, error: { code: rpc, message: reason } });
     }
   }
 
-  async #answer(method, params) {
+  async #answer({ method, params }: RequestMessage): Promise<Requests[keyof Requests]['result']> {
     if (method === 'winc/run') return this.#run(params);
     if (method === 'winc/showInput') return { value: this.typed };
     if (method === 'winc/showPick') {
@@ -145,33 +194,39 @@ export class Winc {
       return text.includes('\ufffd') ? { base64: bytes.toString('base64') } : { text };
     }
     assert.equal(method, 'winc/showDiff');
-    this.diffs.push(params);
+    this.diffs.push(params as ShownDiff);
     return { tab: 2 };
   }
 
-  async #run({ argv: [program, ...args], cwd, stdin = '' }) {
+  async #run({ argv: [program, ...args], cwd, stdin = '' }: Requests['winc/run']['params']): Promise<RunResult> {
     assert.ok(this.#remote && program === 'p4', 'Local commands do not go through winc/run');
     if (!this.online) throw Object.assign(new Error('The host is not connected'), { rpc: -32006 });
     const child = spawn(program, args, { cwd: this.native(cwd), env: { ...this.#env, PWD: '/' } });
     const output = { stdout: '', stderr: '' };
-    for (const name of ['stdout', 'stderr']) child[name].setEncoding('utf8').on('data', (chunk) => (output[name] += chunk));
+    for (const name of ['stdout', 'stderr'] as const) {
+      child[name].setEncoding('utf8').on('data', (chunk: string) => (output[name] += chunk));
+    }
     child.stdin.end(stdin);
-    const code = await new Promise((resolve) => child.on('close', resolve));
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
     return { code, ...output, timedOut: false, stdoutTruncated: false };
   }
 }
 
-const textOf = (node) => node.spans?.map((span) => span.text ?? span).join('') ?? node.text ?? '';
+function textOf(node: PageNode): string {
+  if (node.type === 'button') return node.text;
+  if (node.type !== 'text') return '';
+  return node.spans?.map((span) => (typeof span === 'string' ? span : span.text)).join('') ?? node.text ?? '';
+}
 
 /** 展开嵌套的节点，并按 Winc 的规则检查：至多 4096 个，标识唯一且不超过 128 个字符。 */
-function flatten(nodes) {
-  const all = [];
-  const visit = (node) => {
+function flatten(nodes: PageNode[]): PageNode[] {
+  const all: PageNode[] = [];
+  const visit = (node: PageNode) => {
     all.push(node);
-    node.children?.forEach(visit);
+    if (node.type === 'box') node.children.forEach(visit);
   };
   nodes.forEach(visit);
-  const ids = all.map((node) => node.id).filter(Boolean);
+  const ids = all.flatMap((node) => ('id' in node && node.id ? [node.id] : []));
   assert.ok(all.length <= 4096 && new Set(ids).size === ids.length && ids.every((id) => id.length <= 128), 'Invalid page');
   assert.ok(all.every((node) => textOf(node).length <= 100_000), 'A text is too long');
   assert.ok(all.reduce((sum, node) => sum + textOf(node).length, 0) <= 1_000_000, 'Too much text');

@@ -5,11 +5,11 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, afterEach, before, describe, test } from 'node:test';
 
-import { Server, available } from './support/server.mjs';
-import { Winc } from './support/winc.mjs';
+import { Server, available } from './support/server.mts';
+import { Winc } from './support/winc.mts';
 
 const EOL = process.platform === 'win32' ? '\r\n' : '\n';
-const lines = (...items) => items.map((item) => item + EOL).join('');
+const lines = (...items: string[]) => items.map((item) => item + EOL).join('');
 const FIND = '按编号查看变更列表';
 const options = { skip: !available && 'p4d is not available', timeout: 120_000 };
 
@@ -22,10 +22,10 @@ const MODES = [
 for (const mode of MODES) {
   describe(mode.name, options, () => {
     const server = new Server(mode);
-    let winc;
-    let submitted;
+    const submitted = { first: '', second: '', third: '' };
+    let winc: Winc | undefined;
 
-    const start = ({ folder = server.at('proj'), client } = {}) => {
+    const start = ({ folder = server.at('proj'), client }: { folder?: string; client?: string } = {}) => {
       winc = new Winc({ folder, env: server.env(client), remote: mode.remote });
       return winc;
     };
@@ -36,7 +36,7 @@ for (const mode of MODES) {
       server.write('proj/logo.bin', Buffer.from([0, 1, 2, 255]));
       server.write('elsewhere/b.txt', lines('b'));
       server.open(['add'], 'proj/说明.txt', 'proj/gone.txt', 'proj/old.txt', 'proj/shelf.txt', 'proj/logo.bin', 'elsewhere/b.txt');
-      submitted = { first: server.submit('第一版') };
+      submitted.first = server.submit('第一版');
       server.open(['edit'], 'proj/说明.txt', 'proj/old.txt', 'proj/logo.bin');
       server.write('proj/说明.txt', lines('one', '二 ©'));
       server.open(['move'], 'proj/old.txt', 'proj/new.txt');
@@ -44,7 +44,7 @@ for (const mode of MODES) {
       server.open(['delete'], 'proj/gone.txt');
       submitted.second = server.submit('第二版\n更多说明');
 
-      const numbered = (count, prefix) => Array.from({ length: count }, (_, i) => `${prefix} ${i}`);
+      const numbered = (count: number, prefix: string) => Array.from({ length: count }, (_, i) => `${prefix} ${i}`);
       const [top, middle, bottom] = [numbered(50, 'top'), numbered(60, 'middle'), numbered(50, 'bottom')];
       server.write('proj/long.txt', lines(...top, ...numbered(30, 'removed'), ...middle, 'old name', ...bottom));
       server.open(['add'], 'proj/long.txt');
@@ -198,7 +198,7 @@ for (const mode of MODES) {
 
 describe('login', options, () => {
   const server = new Server();
-  let winc;
+  let winc: Winc | undefined;
 
   before(async () => {
     await server.start();
@@ -211,14 +211,15 @@ describe('login', options, () => {
   });
 
   test('asks for the password and connects', async () => {
-    winc = new Winc({ folder: server.at('.'), env: server.env() });
-    await winc.shows('alice 需要登录');
-    winc.typed = 'wrong';
-    await winc.click('登录');
-    await winc.until(() => winc.notices.some((notice) => /Password invalid/.test(notice)), 'rejected password');
-    winc.typed = 'Secret123!';
-    await winc.click('登录');
-    await winc.shows('没有待提交的变更列表');
-    assert.doesNotMatch(winc.log, /Secret123|wrong/);
+    const page = new Winc({ folder: server.at('.'), env: server.env() });
+    winc = page;
+    await page.shows('alice 需要登录');
+    page.typed = 'wrong';
+    await page.click('登录');
+    await page.until(() => page.notices.some((notice) => /Password invalid/.test(notice)), 'rejected password');
+    page.typed = 'Secret123!';
+    await page.click('登录');
+    await page.shows('没有待提交的变更列表');
+    assert.doesNotMatch(page.log, /Secret123|wrong/);
   });
 });
