@@ -1,0 +1,28 @@
+# Perforce
+
+[中文](README.zh-CN.md)
+
+Lists the pending changelists of a Perforce workspace in the sidebar and shows the changes of a file in Winc's diff view when you click it. Works for local folders and folders on SSH hosts.
+
+- **Pending changelists**: files that are checked out are compared with the synced revision. Shelved files are listed below their changelist and compared with the revision they are based on.
+- **Switch workspace**: click the workspace name at the top of the sidebar to choose from all of your workspaces. Opening another folder goes back to the workspace of that folder.
+- **Show by number**: the magnifier opens any changelist, including submitted ones and files shelved by others.
+- **Aligned diffs**: unchanged lines always share a row.
+
+The plugin only runs p4 queries, besides logging in and trusting a fingerprint. It never checks out, submits or changes a file.
+
+## Aligned diffs
+
+Winc's diff view shifts the two sides against each other where a change adds or removes lines, so the plugin pads the shorter side with blank lines first. The padding counts towards the line numbers and the number of changed lines, and the right side cannot be edited. Turn off "Align Both Sides of Diffs" in the plugin's settings when you need exact line numbers or want to edit workspace files on the right.
+
+## Requirements
+
+- The Perforce command-line client `p4`. For a remote folder, install it on the remote host.
+- Node.js 20 or later on the computer that runs Winc.
+
+The plugin uses your existing P4CONFIG, environment and `p4 set` configuration. Environment variables that an SSH host sets only in interactive shells are not visible to it. Enter the server, user and workspace in the plugin's settings in that case.
+
+## Permissions
+
+- Run `p4` and the plugin's own Node process.
+- Access all files: a Perforce workspace is often larger than the opened folder, and showing a diff needs to read checked out files outside it. The plugin never writes files.

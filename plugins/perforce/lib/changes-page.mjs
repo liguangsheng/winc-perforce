@@ -1,0 +1,233 @@
+// 侧栏的页面：当前工作区待提交的变更列表，点击文件查看差异。
+
+import { DEFAULT } from './changes.mjs';
+import { t } from './i18n.mjs';
+import { baseName, dirName } from './place.mjs';
+import { View, bold, clip, column, dim, letter, muted, notice, row, text } from './view.mjs';
+
+/** 每个变更列表起初显示的文件数，以及每次增加的数量。 */
+const FILES = 100;
+/** 整页至多显示的文件数，每个占两个节点，一页的上限为 4096 个。 */
+const MAX_FILES = 1500;
+/** 默认宽度的侧栏中一行大约容纳的宽度，汉字占两个。更长的内容截短，每个文件因此只占一行。 */
+const LINE = 36;
+/** 每一级缩进的宽度。变更列表之下是文件和搁置的文件，后者之下是它的文件。 */
+const INDENT = 2;
+const MAX_DESCRIPTION = 2000;
+
+export class ChangesPage extends View {
+  /** 展开或收起过的部分的键，变更列表起初展开，搁置的文件起初收起。 */
+  #flipped = new Set();
+  /** 展开后读取的内容，键为编号，正在读取时没有。 */
+  #details = new Map();
+  /** 显示的文件数不同于 {@link FILES} 的变更列表。 */
+  #shown = new Map();
+  /** 按编号查看的变更列表的编号。 */
+  #found = null;
+  /** 最近查看的文件。 */
+  #current = null;
+  /** 本次绘制还可以显示的文件数。 */
+  #room = 0;
+
+  reset() {
+    this.#flipped.clear();
+    this.#details.clear();
+    this.#shown.clear();
+    this.#found = null;
+    this.invalidate();
+  }
+
+  render() {
+    const { session, changes } = this.app;
+    if (!session.ready) return this.#connection();
+    const header = row(
+      this.line('client', [clipWidth(session.info.clientName, LINE - 12), dim('  ▾')], () => this.app.switchClient()),
+      this.icon('refresh', 'winc:refresh', t('refresh'), () => this.app.refresh()),
+      this.icon('find', 'winc:search', t('find.action'), () => this.#find()),
+    );
+    if (!changes.pending) return [header, muted(t('loading'))];
+    this.#room = MAX_FILES;
+    const nodes = [];
+    if (this.#found) nodes.push(...this.#listFound());
+    for (const change of changes.pending) nodes.push(...this.#pending(change));
+    if (!changes.pending.length) nodes.push(muted(t('pending.none')));
+    return [column(header, ...nodes)];
+  }
+
+  #connection() {
+    const { app } = this;
+    const { status, message, info, place, fingerprint } = app.session;
+    const connect = () => app.session.connect();
+    const again = this.button('retry', t('retry'), connect, { icon: 'winc:refresh' });
+    switch (status) {
+      case 'idle':
+        return [muted(t('session.idle'))];
+      case 'connecting':
+        return [muted(t('session.connecting'))];
+      case 'missing':
+        return [notice('warning', t('session.missing', { host: place.host ?? t('session.thisMachine') })), again];
+      case 'denied':
+        return [notice('warning', t('session.denied')), again];
+      case 'outside': {
+        const where = { folder: place.root, client: info.clientName ?? '', root: info.clientRoot ?? '' };
+        const change = this.button('switch', t('client.switch'), () => app.switchClient());
+        return [notice('info', t('session.outside')), muted(t('session.where', where)), change, again];
+      }
+      case 'login':
+        return [
+          notice('info', t('session.login', { user: info.userName ?? '' })),
+          this.button('login', t('login.action'), () => app.login(), { primary: true, icon: 'winc:key' }),
+          muted(t('login.sso')),
+          again,
+        ];
+      case 'trust':
+        if (!fingerprint) return [notice('error', t('session.untrusted')), muted(message), again];
+        return [
+          notice('warning', t('session.trust')),
+          text(fingerprint),
+          this.button('trust', t('trust.action'), () => app.session.trust(fingerprint), { icon: 'winc:key' }),
+        ];
+      default:
+        return [notice('error', t('session.failed')), muted(message), again];
+    }
+  }
+
+  /** 待提交的变更列表和它的文件，之后是搁置的文件。 */
+  #pending({ id, description, files, shelved }) {
+    const key = `pending:${id}`;
+    const open = !this.#flipped.has(key);
+    const title = id === DEFAULT ? t('change.default') : `#${id}`;
+    const nodes = [this.#header(0, key, open, title, firstLine(description), files.length)];
+    if (!open) return nodes;
+    const view = (file) => this.app.diffs.opened(file);
+    nodes.push(...this.#files(1, key, files, (file) => this.app.place.relative(file.path), view));
+    if (shelved) nodes.push(...this.#shelf(id));
+    return nodes;
+  }
+
+  /** 变更列表 `id` 搁置的文件，展开时才读取。 */
+  #shelf(id) {
+    const key = `shelf:${id}`;
+    const open = this.#flipped.has(key);
+    const files = this.#details.get(id)?.files;
+    const nodes = [this.#header(1, key, open, t('change.shelved'), '', files?.length, () => this.#read(key, id))];
+    if (!open) return nodes;
+    return [...nodes, ...(files ? this.#described(2, key, files) : [muted(t('loading'))])];
+  }
+
+  /** 按编号查看的变更列表，点击标题关闭。 */
+  #listFound() {
+    const { id, user, description, pending, files } = this.#details.get(this.#found);
+    const close = () => {
+      this.#found = null;
+      this.invalidate();
+    };
+    const about = [user, pending && t('change.shelved')].filter(Boolean).join(' · ');
+    const nodes = [this.line('found', [`▾ `, bold(`#${id}`), dim(`  ${about}`)], close), muted(clip(description, MAX_DESCRIPTION))];
+    return [...nodes, ...this.#described(1, 'found', files)];
+  }
+
+  #described(level, key, files) {
+    if (!files.length) return [muted(t('change.noFiles'))];
+    return this.#files(level, key, files, (file) => file.name, (file) => this.app.diffs.described(file));
+  }
+
+  /** 缩进 `level` 级、点击后展开或收起的标题行，`expand` 在展开时执行。 */
+  #header(level, key, open, title, about, count, expand) {
+    const flip = () => {
+      if (!this.#flipped.delete(key)) this.#flipped.add(key);
+      this.invalidate();
+      return open ? undefined : expand?.();
+    };
+    const total = count === undefined ? '' : `  ${count}`;
+    const label = clipWidth(about, LINE - level * INDENT - width(title) - total.length - 4);
+    const spans = [`${indent(level)}${open ? '▾' : '▸'} `, bold(title), about && dim(`  ${label}`), dim(total)];
+    return this.line(`toggle:${key}`, spans.filter(Boolean), flip);
+  }
+
+  #files(level, key, files, nameOf, open) {
+    const shown = Math.min(files.length, this.#shown.get(key) ?? FILES, this.#room);
+    this.#room -= shown;
+    const rows = files.slice(0, shown).map((file, index) => {
+      const id = `file:${key}:${index}`;
+      const view = () => {
+        this.#current = id;
+        this.invalidate();
+        return open(file);
+      };
+      const path = nameOf(file);
+      const name = baseName(path);
+      // 目录只留下最后几级，它们最能区分同名的文件。
+      const folder = clipStart(dirName(path), LINE - level * INDENT - width(name) - 4);
+      const spans = [indent(level), letter(file.action), name, ...(folder ? [dim(`  ${folder}`)] : [])];
+      return this.line(id, spans, view, { selected: this.#current === id });
+    });
+    const rest = files.length - shown;
+    if (rest > 0) {
+      const more = () => {
+        this.#shown.set(key, shown + FILES);
+        this.invalidate();
+      };
+      rows.push(this.button(`files:${key}`, t('files.more', { count: rest }), more, { disabled: this.#room === 0 }));
+    }
+    return rows;
+  }
+
+  async #read(key, id) {
+    try {
+      this.#details.set(id, await this.app.changes.describe(id));
+    } catch (error) {
+      this.#flipped.delete(key);
+      throw error;
+    } finally {
+      this.invalidate();
+    }
+  }
+
+  /** 按编号查看任意变更列表，包括已提交的和别人搁置的。 */
+  async #find() {
+    const value = await this.app.host.input({ title: t('find.action'), placeholder: t('find.hint') });
+    const id = value?.trim().replace(/^[#@]/, '');
+    if (!id) return;
+    if (!/^\d+$/.test(id)) return this.app.host.notify(t('find.invalid', { value }), 'error');
+    this.#details.set(id, await this.app.changes.describe(id));
+    this.#found = id;
+    this.invalidate();
+  }
+}
+
+const firstLine = (description) => description.split(/\r?\n/, 1)[0];
+
+const indent = (level) => ' '.repeat(level * INDENT);
+
+/** 文字的宽度，汉字等全角字符占两个。 */
+const widthOf = (char) => (/[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60]/.test(char) ? 2 : 1);
+const width = (content) => [...content].reduce((total, char) => total + widthOf(char), 0);
+
+/** 截短到宽度 `max`，末尾写作省略号。 */
+function clipWidth(content, max) {
+  if (width(content) <= max) return content;
+  let kept = '';
+  let used = 1;
+  for (const char of content) {
+    used += widthOf(char);
+    if (used > max) break;
+    kept += char;
+  }
+  return `${kept}…`;
+}
+
+/** 从开头截短到宽度 `max`，剩下的从某一级目录开始。 */
+function clipStart(folder, max) {
+  if (width(folder) <= max) return folder;
+  const parts = folder.split(/[\\/]/);
+  const separator = folder.includes('\\') ? '\\' : '/';
+  let kept = '';
+  while (parts.length) {
+    const next = kept ? `${parts.at(-1)}${separator}${kept}` : parts.at(-1);
+    if (width(next) + 2 > max) break;
+    kept = next;
+    parts.pop();
+  }
+  return kept ? `…${separator}${kept}` : '';
+}

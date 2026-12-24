@@ -1,0 +1,131 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "id": "liguangsheng.perforce",
+  "name": "Perforce",
+  "description": "%plugin.description%",
+  "version": "0.1.0",
+  "winc": ">=0.3.1031-nightly.3",
+  "license": "GPL-3.0-or-later",
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "node",
+      "args": [
+        "${plugin:dir}/main.mjs"
+      ]
+    },
+    {
+      "kind": "process",
+      "command": "p4"
+    },
+    {
+      "kind": "file",
+      "scope": "all"
+    }
+  ],
+  "requires": [
+    {
+      "program": "p4",
+      "message": "%requires.p4%",
+      "url": "https://www.perforce.com/downloads/helix-command-line-client-p4"
+    }
+  ],
+  "main": {
+    "command": "node ${plugin:dir}/main.mjs",
+    "files": [
+      "lib/align.mjs",
+      "lib/app.mjs",
+      "lib/changes-page.mjs",
+      "lib/changes.mjs",
+      "lib/compare.mjs",
+      "lib/diffs.mjs",
+      "lib/encoding.mjs",
+      "lib/host.mjs",
+      "lib/i18n.mjs",
+      "lib/marshal.mjs",
+      "lib/p4.mjs",
+      "lib/place.mjs",
+      "lib/rpc.mjs",
+      "lib/session.mjs",
+      "lib/view.mjs"
+    ]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "changes",
+        "title": "%page.changes%",
+        "where": "sidebar",
+        "icon": "icons/perforce.svg"
+      }
+    ],
+    "settings": [
+      {
+        "key": "align",
+        "title": "%setting.align%",
+        "description": "%setting.align.description%",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "port",
+        "title": "%setting.port%",
+        "description": "%setting.connection.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "ssl:perforce:1666"
+      },
+      {
+        "key": "user",
+        "title": "%setting.user%",
+        "description": "%setting.connection.description%",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "client",
+        "title": "%setting.client%",
+        "description": "%setting.client.description%",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "charset",
+        "title": "%setting.charset%",
+        "description": "%setting.charset.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "utf8"
+      },
+      {
+        "key": "encoding",
+        "title": "%setting.encoding%",
+        "description": "%setting.encoding.description%",
+        "type": "choice",
+        "options": [
+          "auto",
+          "utf-8",
+          "gbk",
+          "big5",
+          "shift_jis",
+          "euc-kr",
+          "windows-1251",
+          "windows-1252"
+        ],
+        "optionLabels": [
+          "%setting.encoding.auto%",
+          "UTF-8",
+          "GBK",
+          "Big5",
+          "Shift JIS",
+          "EUC-KR",
+          "Windows-1251",
+          "Windows-1252"
+        ],
+        "default": "auto"
+      }
+    ]
+  }
+}
