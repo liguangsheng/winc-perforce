@@ -27,3 +27,12 @@ The plugin uses your existing P4CONFIG, environment and `p4 set` configuration. 
 
 - Run `p4` and the plugin's own Node process.
 - Access all files: a Perforce workspace is often larger than the opened folder, and showing a diff needs to read checked out files outside it. The plugin never writes files.
+
+## "Permission doesn't cover" after an update
+
+When an update changes the command that starts the plugin, you need to allow it again. Until then the sidebar icon is gone and Settings shows "main: Permission doesn't cover node …". Open Settings › Plugins › Installed › Perforce and restore two permissions from the ··· menu on the right:
+
+- Restore Permission: Start `node <plugin folder>/main.mts`
+- Restore Permission: Start the plugin's main process, including its declared automatic triggers
+
+The message stays until both are restored.
