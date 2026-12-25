@@ -2,7 +2,6 @@
 
 /** 插件的设置，与清单中声明的一致。 */
 export interface Settings {
-  align: boolean;
   port: string;
   user: string;
   client: string;
@@ -62,8 +61,6 @@ export interface Requests {
   'winc/showInput': { params: InputPrompt; result: { value: string | null } };
   'winc/showPick': { params: PickPrompt; result: { index: number | null } };
   'winc/showDiff': { params: { id: string; title: string; left: DiffSide; right: DiffSide }; result: { tab: number } };
-  /** 内容不是 UTF-8 时只有 `base64`。 */
-  'winc/readFile': { params: Location; result: { text?: string; base64?: string } };
   'winc/run': { params: { argv: string[]; cwd: Location; stdin?: string; timeout: number }; result: RunResult };
 }
 

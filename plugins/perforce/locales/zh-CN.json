@@ -1,10 +1,8 @@
 {
-  "plugin.description": "在侧栏列出 Perforce 工作区待提交和搁置的变更列表，点击文件查看左右对齐的差异。只读取，不改动文件。",
+  "plugin.description": "在侧栏列出 Perforce 工作区待提交和搁置的变更列表，点击文件在 Winc 的差异视图中查看改动。",
   "requires.p4": "需要 Perforce 命令行客户端 p4。打开远程目录时，安装在远程主机上。",
   "page.changes": "Perforce 变更列表",
 
-  "setting.align": "差异左右对齐",
-  "setting.align.description": "在较短的一侧补上空行，没有改动的行始终左右对齐。补的行也计入行号，右侧不能编辑。关闭后行号准确，工作区中的文件可以直接在右侧编辑。",
   "setting.port": "服务器（P4PORT）",
   "setting.user": "用户（P4USER）",
   "setting.client": "工作区（P4CLIENT）",

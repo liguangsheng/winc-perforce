@@ -9,13 +9,13 @@ import type {
   BoxNode,
   ButtonNode,
   Events,
+  Location,
   Notifications,
   PageNode,
   Requests,
   RunResult,
   Settings,
   TreeItem,
-  Workspace,
 } from '../../plugins/perforce/lib/protocol.mts';
 import { Tree, checkTree } from './tree.mts';
 
@@ -29,17 +29,7 @@ type RequestMessage = {
   [Method in keyof Requests]: { id: number; method: Method; params: Requests[Method]['params'] };
 }[keyof Requests];
 
-/** 差异的一侧，是文件时没有 `text` 而有文件的位置。 */
-interface ShownSide extends Workspace {
-  title: string;
-  text: string;
-}
-
-interface ShownDiff {
-  title: string;
-  left: ShownSide;
-  right: ShownSide;
-}
+type ShownDiff = Requests['winc/showDiff']['params'];
 
 /** {@link Winc.until} 等到的值。 */
 type Truthy<Value> = Exclude<Value, false | 0 | '' | null | undefined>;
@@ -64,7 +54,6 @@ export class Winc {
   #env: NodeJS.ProcessEnv;
   #nodeTypes: string[];
   #remote: boolean;
-  #settings: Settings;
   #buffer = Buffer.alloc(0);
 
   /** `remote` 为真时工作区位于 SSH 主机，命令经 `winc/run` 运行。`tree` 为假时没有 `tree` 节点。 */
@@ -90,11 +79,11 @@ export class Winc {
     this.#child.stdin.on('error', () => {});
     const { contributes } = JSON.parse(readFileSync(MANIFEST, 'utf8'));
     const entry = ({ key, default: value }: { key: string; default: unknown }) => [key, value];
-    this.#settings = Object.fromEntries(contributes.settings.map(entry)) as Settings;
+    const settings = Object.fromEntries(contributes.settings.map(entry)) as Settings;
     this.#nodeTypes = ['text', 'button', 'box', 'svg', ...(tree ? ['tree'] : [])];
     const capabilities = { nodes: this.#nodeTypes };
     const workspace = this.location(folder);
-    this.send('winc/initialize', { protocol: 1, capabilities, locale, settings: this.#settings, workspace });
+    this.send('winc/initialize', { protocol: 1, capabilities, locale, settings, workspace });
     this.send('winc/pageOpened', { page: 'changes', tab: 1 });
   }
 
@@ -103,21 +92,10 @@ export class Winc {
     return new Promise((resolve) => this.#child.once('close', resolve));
   }
 
-  location(path: string): Workspace {
-    if (!this.#remote) return { path, remote: null };
+  location(path: string): Location {
+    if (!this.#remote) return { path };
     const wire = /^[A-Za-z]:/.test(path) ? `/${path.replaceAll('\\', '/')}` : path;
-    return { path: null, remote: { host: 'box', path: wire } };
-  }
-
-  native({ path, remote }: Workspace): string {
-    if (!remote) return path ?? '';
-    return /^\/[A-Za-z]:/.test(remote.path) ? remote.path.slice(1).replaceAll('/', '\\') : remote.path;
-  }
-
-  /** 用户修改了设置 `changed`。 */
-  changeSettings(changed: Partial<Settings>): void {
-    this.#settings = { ...this.#settings, ...changed };
-    this.send('winc/settingsChanged', { settings: this.#settings });
+    return { remote: { host: 'box', path: wire } };
   }
 
   send<Method extends keyof Events>(method: Method, params: Events[Method]): void {
@@ -247,20 +225,18 @@ export class Winc {
       this.listed = params.items.map(({ label }) => label);
       return { index: this.picked === null ? null : this.listed.indexOf(this.picked) };
     }
-    if (method === 'winc/readFile') {
-      const bytes = readFileSync(this.native(params));
-      const text = bytes.toString();
-      return text.includes('\ufffd') ? { base64: bytes.toString('base64') } : { text };
-    }
     assert.equal(method, 'winc/showDiff');
-    this.diffs.push(params as ShownDiff);
+    this.diffs.push(params);
     return { tab: 2 };
   }
 
   async #run({ argv: [program, ...args], cwd, stdin = '' }: Requests['winc/run']['params']): Promise<RunResult> {
     assert.ok(this.#remote && program === 'p4', 'Local commands do not go through winc/run');
     if (!this.online) throw Object.assign(new Error('The host is not connected'), { rpc: -32006 });
-    const child = spawn(program, args, { cwd: this.native(cwd), env: { ...this.#env, PWD: '/' } });
+    assert.ok('remote' in cwd);
+    const { path } = cwd.remote;
+    const native = /^\/[A-Za-z]:/.test(path) ? path.slice(1).replaceAll('/', '\\') : path;
+    const child = spawn(program, args, { cwd: native, env: { ...this.#env, PWD: '/' } });
     const output = { stdout: '', stderr: '' };
     for (const name of ['stdout', 'stderr'] as const) {
       child[name].setEncoding('utf8').on('data', (chunk: string) => (output[name] += chunk));

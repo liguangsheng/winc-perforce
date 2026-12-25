@@ -5,7 +5,7 @@ import { Changes } from './changes.mts';
 import { Diffs } from './diffs.mts';
 import { Host } from './host.mts';
 import { setLocale, t } from './i18n.mts';
-import { type FailureKind, type P4, P4Error } from './p4.mts';
+import { type FailureKind, P4Error } from './p4.mts';
 import { Place } from './place.mts';
 import type { Settings, Workspace } from './protocol.mts';
 import { Rows } from './rows.mts';
@@ -14,12 +14,10 @@ import { Session } from './session.mts';
 
 /** 这些失败说明连接已不可用，侧栏改为显示原因。 */
 const CONNECTION_FAILURES = new Set<FailureKind>(['missing', 'denied', 'offline', 'connect', 'trust', 'login']);
-const CONNECTION_SETTINGS = ['port', 'user', 'client', 'charset', 'encoding'] as const;
 
 /** 已连接时才有的各项。 */
 interface Connection {
   place: Place;
-  p4: P4;
   changes: Changes;
 }
 
@@ -29,9 +27,9 @@ export class App {
   readonly session: Session;
   readonly diffs: Diffs;
   readonly page: ChangesPage;
-  settings: Partial<Settings> = {};
   /** 当前工作区的变更列表，没有连接时为 `null`。 */
   changes: Changes | null = null;
+  #settings: Partial<Settings> = {};
 
   constructor(rpc: Rpc) {
     this.rpc = rpc;
@@ -49,9 +47,8 @@ export class App {
   /** 当前的连接。操作进行到一半时连接可能已断开，此时以 `interrupted` 结束这次操作。 */
   get connection(): Connection {
     const { place, changes } = this;
-    const { p4 } = this.session;
-    if (!place || !p4 || !changes) throw new P4Error('interrupted', 'Interrupted');
-    return { place, p4, changes };
+    if (!place || !this.session.p4 || !changes) throw new P4Error('interrupted', 'Interrupted');
+    return { place, changes };
   }
 
   start(): void {
@@ -59,13 +56,11 @@ export class App {
       .on('winc/initialize', ({ capabilities, locale, settings, workspace }) => {
         setLocale(locale);
         if (!capabilities.nodes.includes('tree')) this.page.rows = new Rows(this.page);
-        this.settings = settings;
+        this.#settings = settings;
         this.#open(workspace);
       })
       .on('winc/settingsChanged', ({ settings }) => {
-        const before = this.settings;
-        this.settings = settings;
-        if (CONNECTION_SETTINGS.every((key) => before[key] === settings[key])) return;
+        this.#settings = settings;
         this.session.open(this.place, settings);
         this.#connect();
       })
@@ -134,7 +129,7 @@ export class App {
 
   #open(workspace: Workspace | null): void {
     const place = workspace?.path || workspace?.remote ? new Place(workspace) : null;
-    this.session.open(place, this.settings);
+    this.session.open(place, this.#settings);
     this.#connect();
   }
 

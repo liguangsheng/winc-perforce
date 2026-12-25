@@ -149,11 +149,6 @@ export class P4 {
     return output;
   }
 
-  /** 解码不是 UTF-8 的文件内容，写法与 {@link raw} 相同。 */
-  decode(bytes: Buffer): string {
-    return this.#codec.decodeContent(bytes);
-  }
-
   #globals(): string[] {
     const flags: string[] = [];
     // p4 优先相信环境变量 PWD，SSH 主机上它是登录时的目录，P4CONFIG 会因此失效，需要指明目录。

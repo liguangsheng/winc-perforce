@@ -1,10 +1,8 @@
 {
-  "plugin.description": "Lists pending and shelved Perforce changelists in the sidebar. Click a file to see a diff with both sides aligned. Read-only.",
+  "plugin.description": "Lists pending and shelved Perforce changelists in the sidebar. Click a file to see its changes in Winc's diff view.",
   "requires.p4": "The Perforce command-line client p4 is required. For a remote folder, install it on the remote host.",
   "page.changes": "Perforce Changelists",
 
-  "setting.align": "Align Both Sides of Diffs",
-  "setting.align.description": "Pads the shorter side with blank lines so that unchanged lines always line up. The padding counts towards the line numbers, and the right side cannot be edited. When off, line numbers are exact and workspace files can be edited on the right.",
   "setting.port": "Server (P4PORT)",
   "setting.user": "User (P4USER)",
   "setting.client": "Workspace (P4CLIENT)",

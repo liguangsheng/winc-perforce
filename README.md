@@ -1,6 +1,6 @@
 # winc-perforce
 
-[Winc](https://winc.si) 编辑器的 Perforce 插件：在侧栏列出待提交和搁置的变更列表，点击文件左右对齐地查看差异。插件在 [plugins/perforce](plugins/perforce)，用法见它的 [README](plugins/perforce/README.zh-CN.md)。
+[Winc](https://winc.si) 的 Perforce 插件在侧栏列出待提交和搁置的变更列表，点击文件即可查看差异。插件在 [plugins/perforce](plugins/perforce)，用法和对齐设置见 [插件说明](plugins/perforce/README.zh-CN.md)。
 
 ## 开发
 
@@ -17,8 +17,8 @@ npm test
 winc plugin check plugins/perforce
 ```
 
-差异左右对齐依赖 Winc 的逐行比较方法，`lib/compare.mts` 与 winc-core 的 `diff.rs` 和 `diff/compact.rs` 保持一致。Winc 升级后如果又出现错位，先对照这两个文件。
+插件通过 `winc/showDiff` 传入服务器上的原文和工作区文件的位置。Winc 负责比较和排版。在支持 [对齐未更改的行](https://github.com/DEEIX-AI/Winc/pull/2830) 的版本中，开启 `editor.diffAlignUnchanged` 即可左右对齐。
 
 ## 许可证
 
-GPL-3.0-or-later，与 Winc 相同：`lib/compare.mts` 移植自它的源代码。
+GPL-3.0-or-later，与 Winc 相同。

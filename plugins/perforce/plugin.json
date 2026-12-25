@@ -35,11 +35,9 @@
   "main": {
     "command": "node ${plugin:dir}/main.mts",
     "files": [
-      "lib/align.mts",
       "lib/app.mts",
       "lib/changes-page.mts",
       "lib/changes.mts",
-      "lib/compare.mts",
       "lib/diffs.mts",
       "lib/encoding.mts",
       "lib/host.mts",
@@ -65,13 +63,6 @@
       }
     ],
     "settings": [
-      {
-        "key": "align",
-        "title": "%setting.align%",
-        "description": "%setting.align.description%",
-        "type": "boolean",
-        "default": true
-      },
       {
         "key": "port",
         "title": "%setting.port%",

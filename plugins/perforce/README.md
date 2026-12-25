@@ -7,13 +7,15 @@ Lists the pending changelists of a Perforce workspace in the sidebar and shows t
 - **Pending changelists**: files that are checked out are compared with the synced revision. Shelved files are listed below their changelist and compared with the revision they are based on.
 - **Switch workspace**: click the workspace name at the top of the sidebar to choose from all of your workspaces. Opening another folder goes back to the workspace of that folder.
 - **Show by number**: the magnifier opens any changelist, including submitted ones and files shelved by others.
-- **Aligned diffs**: unchanged lines always share a row.
+- **Workspace files** show unsaved changes and can be edited on the right side of the diff. Submitted and shelved revisions are read-only.
 
 The plugin only runs p4 queries, besides logging in and trusting a fingerprint. It never checks out, submits or changes a file.
 
 ## Aligned diffs
 
-Winc's diff view shifts the two sides against each other where a change adds or removes lines, so the plugin pads the shorter side with blank lines first. The padding counts towards the line numbers and the number of changed lines, and the right side cannot be edited. Turn off "Align Both Sides of Diffs" in the plugin's settings when you need exact line numbers or want to edit workspace files on the right.
+In Winc, open Settings › Git › Diff and Blame and turn on “Align Unchanged Lines” (`editor.diffAlignUnchanged`, off by default). In side-by-side diffs, Winc leaves space on the shorter side of each change and keeps the original line numbers and change counts.
+
+This setting also applies to Perforce and replaces the plugin's “Align Both Sides of Diffs” option. Winc versions without this setting, including `0.3.1031-nightly.3` and `nightly.4`, still show regular diffs.
 
 ## Requirements
 
